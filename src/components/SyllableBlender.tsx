@@ -212,7 +212,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
           {showSampleChart && (
             <div className="pt-2 border-t border-stone-100">
               <img
-                src="/assets/aistudio/image_f7eded57.png"
+                src={`${import.meta.env.BASE_URL}assets/aistudio/image_f7eded57.png`}
                 alt="តារាងផ្គុំព្យញ្ជនៈ និងស្រៈ ា គំរូ"
                 referrerPolicy="no-referrer"
                 className="w-full h-auto rounded-xl border border-stone-200 bg-white"

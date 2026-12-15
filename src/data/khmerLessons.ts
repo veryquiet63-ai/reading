@@ -173,7 +173,7 @@ export const DEFAULT_LESSONS: ReadingLesson[] = [
     id: 'lesson-kha',
     title: 'ខា ខា',
     subtitle: 'អត្ថបទគំរូទី ១ · ព្យញ្ជនៈ ខ + ស្រៈ ា',
-    referenceImage: '/assets/aistudio/image_f289e271.png',
+    referenceImage: `${import.meta.env.BASE_URL}assets/aistudio/image_f289e271.png`,
     rows: [
       { id: 'kha-1', syllables: ['ខា', 'ខា', 'ឆា'], pictureId: 'bok_choy' },
       { id: 'kha-2', syllables: ['ខា', 'ខា', 'ឆា'], pictureId: 'shrimp' },
@@ -185,7 +185,7 @@ export const DEFAULT_LESSONS: ReadingLesson[] = [
     id: 'lesson-ki',
     title: 'កិ កិ',
     subtitle: 'អត្ថបទគំរូទី ២ · ព្យញ្ជនៈ ក + ស្រៈ ិ',
-    referenceImage: '/assets/aistudio/image_68cc5628.png',
+    referenceImage: `${import.meta.env.BASE_URL}assets/aistudio/image_68cc5628.png`,
     rows: [
       { id: 'ki-1', syllables: ['កិ', 'កិ', 'ឆា'], pictureId: 'mushrooms' },
       { id: 'ki-2', syllables: ['កិ', 'កិ', 'ឆា'], pictureId: 'noodles' },

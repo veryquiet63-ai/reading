@@ -166,10 +166,10 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   return (
     <form
       onSubmit={handleSave}
-      className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start"
+      className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start"
     >
       {/* Left Configuration Form */}
-      <section className="md:col-span-7 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-7 shadow-sm">
+      <section className="min-w-0 lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-7 shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-stone-900">
             បង្កើតទំព័រអានរូបភាពផ្ទាល់ខ្លួន
@@ -603,7 +603,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       </section>
 
       {/* Right Live Sheet Preview */}
-      <aside className="md:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-6 shadow-sm">
+      <aside className="min-w-0 lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-6 shadow-sm">
         <div className="flex items-center justify-between border-b border-stone-100 pb-4">
           <span className="text-xs font-bold text-stone-500">ទិដ្ឋភាពមេរៀនសាកល្បង</span>
           <span className="font-khmer-textbook text-2xl font-bold text-[#E11D74]">

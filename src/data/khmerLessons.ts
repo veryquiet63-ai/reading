@@ -217,24 +217,79 @@ export const DEFAULT_LESSONS: ReadingLesson[] = [
   },
 ];
 
-export const CORE_CONSONANTS: ConsonantItem[] = [
+export const ALL_CONSONANTS: ConsonantItem[] = [
+  // ក វគ្គ
   { char: 'ក', name: 'ក', series: 1 },
   { char: 'ខ', name: 'ខ', series: 1 },
+  { char: 'គ', name: 'គ', series: 2 },
+  { char: 'ឃ', name: 'ឃ', series: 2 },
+  { char: 'ង', name: 'ង', series: 2 },
+  // ច វគ្គ
   { char: 'ច', name: 'ច', series: 1 },
   { char: 'ឆ', name: 'ឆ', series: 1 },
+  { char: 'ជ', name: 'ជ', series: 2 },
+  { char: 'ឈ', name: 'ឈ', series: 2 },
+  { char: 'ញ', name: 'ញ', series: 2 },
+  // ដ វគ្គ
+  { char: 'ដ', name: 'ដ', series: 1 },
+  { char: 'ឋ', name: 'ឋ', series: 1 },
+  { char: 'ឌ', name: 'ឌ', series: 2 },
+  { char: 'ឍ', name: 'ឍ', series: 2 },
+  { char: 'ណ', name: 'ណ', series: 1 },
+  // ត វគ្គ
   { char: 'ត', name: 'ត', series: 1 },
-  { char: 'ប', name: 'ប', series: 1 },
-  { char: 'ម', name: 'ម', series: 2 },
+  { char: 'ថ', name: 'ថ', series: 1 },
   { char: 'ទ', name: 'ទ', series: 2 },
+  { char: 'ធ', name: 'ធ', series: 2 },
+  { char: 'ន', name: 'ន', series: 2 },
+  // ប វគ្គ
+  { char: 'ប', name: 'ប', series: 1 },
+  { char: 'ផ', name: 'ផ', series: 1 },
+  { char: 'ព', name: 'ព', series: 2 },
+  { char: 'ភ', name: 'ភ', series: 2 },
+  { char: 'ម', name: 'ម', series: 2 },
+  // សេសវគ្គ
+  { char: 'យ', name: 'យ', series: 2 },
+  { char: 'រ', name: 'រ', series: 2 },
+  { char: 'ល', name: 'ល', series: 2 },
+  { char: 'វ', name: 'វ', series: 2 },
+  { char: 'ស', name: 'ស', series: 1 },
+  { char: 'ហ', name: 'ហ', series: 1 },
+  { char: 'ឡ', name: 'ឡ', series: 1 },
+  { char: 'អ', name: 'អ', series: 1 },
 ];
 
-export const CORE_VOWELS: VowelItem[] = [
-  { char: 'ា', name: 'ស្រៈ ា', displaySample: 'ា' },
-  { char: 'ិ', name: 'ស្រៈ ិ', displaySample: 'ិ' },
-  { char: 'ី', name: 'ស្រៈ ី', displaySample: 'ី' },
-  { char: 'ឹ', name: 'ស្រៈ ឹ', displaySample: 'ឹ' },
-  { char: 'ុ', name: 'ស្រៈ ុ', displaySample: 'ុ' },
-  { char: 'ូ', name: 'ស្រៈ ូ', displaySample: 'ូ' },
-  { char: 'េ', name: 'ស្រៈ េ', displaySample: 'េ' },
-  { char: 'ោ', name: 'ស្រៈ ោ', displaySample: 'ោ' },
+export const ALL_VOWELS: VowelItem[] = [
+  { char: 'ា', name: 'ស្រៈ ា', displaySample: '◌ា' },
+  { char: 'ិ', name: 'ស្រៈ ិ', displaySample: '◌ិ' },
+  { char: 'ី', name: 'ស្រៈ ី', displaySample: '◌ី' },
+  { char: 'ឹ', name: 'ស្រៈ ឹ', displaySample: '◌ឹ' },
+  { char: 'ឺ', name: 'ស្រៈ ឺ', displaySample: '◌ឺ' },
+  { char: 'ុ', name: 'ស្រៈ ុ', displaySample: '◌ុ' },
+  { char: 'ូ', name: 'ស្រៈ ូ', displaySample: '◌ូ' },
+  { char: 'ួ', name: 'ស្រៈ ួ', displaySample: '◌ួ' },
+  { char: 'ើ', name: 'ស្រៈ ើ', displaySample: '◌ើ' },
+  { char: 'ឿ', name: 'ស្រៈ ឿ', displaySample: '◌ឿ' },
+  { char: 'ៀ', name: 'ស្រៈ ៀ', displaySample: '◌ៀ' },
+  { char: 'េ', name: 'ស្រៈ េ', displaySample: '◌េ' },
+  { char: 'ែ', name: 'ស្រៈ ែ', displaySample: '◌ែ' },
+  { char: 'ៃ', name: 'ស្រៈ ៃ', displaySample: '◌ៃ' },
+  { char: 'ោ', name: 'ស្រៈ ោ', displaySample: '◌ោ' },
+  { char: 'ៅ', name: 'ស្រៈ ៅ', displaySample: '◌ៅ' },
+  { char: 'ុំ', name: 'ស្រៈ ុំ', displaySample: '◌ុំ' },
+  { char: 'ំ', name: 'ស្រៈ ំ', displaySample: '◌ំ' },
+  { char: 'ាំ', name: 'ស្រៈ ាំ', displaySample: '◌ាំ' },
+  { char: 'ះ', name: 'ស្រៈ ះ', displaySample: '◌ះ' },
+  { char: 'ុះ', name: 'ស្រៈ ុះ', displaySample: '◌ុះ' },
+  { char: 'េះ', name: 'ស្រៈ េះ', displaySample: '◌េះ' },
+  { char: 'ោះ', name: 'ស្រៈ ោះ', displaySample: '◌ោះ' },
 ];
+
+export const CORE_CONSONANTS: ConsonantItem[] = ALL_CONSONANTS.filter((c) =>
+  ['ក', 'ខ', 'ច', 'ឆ', 'ត', 'ប', 'ម', 'ទ'].includes(c.char)
+);
+
+export const CORE_VOWELS: VowelItem[] = ALL_VOWELS.filter((v) =>
+  ['ា', 'ិ', 'ី', 'ឹ', 'ុ', 'ូ', 'េ', 'ោ'].includes(v.char)
+);
+

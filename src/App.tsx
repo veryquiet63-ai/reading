@@ -618,7 +618,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-stone-900">
+    <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-stone-900 overflow-x-hidden">
       {/* Top Bar: Compact 2-slot on Mobile (nav moved to thumb bottom bar), 3-zone on Tablet/Desktop */}
       <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 md:sticky md:top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 md:py-3.5 flex items-center justify-between gap-4 md:gap-8">

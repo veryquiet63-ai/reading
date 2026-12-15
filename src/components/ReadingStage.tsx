@@ -260,12 +260,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
         </div>
       </div>
 
-      {/* Two-Zone Educational Sandbox Layout: 2-col starting at Tablet (md:) */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
+      {/* Two-Zone Educational Sandbox Layout: Full width on Mobile/Tablet, 2-col on Desktop (lg:) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
         {/* Left/Main Interactive Reading Sheet */}
         <section
           aria-label="ទំព័រអានរូបភាព"
-          className="md:col-span-7 lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-4 sm:p-6 lg:p-10 shadow-sm"
+          className="min-w-0 lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-4 sm:p-6 lg:p-8 shadow-sm"
         >
           {/* Textbook Sheet Header */}
           <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-stone-100">
@@ -321,12 +321,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               return (
                 <div
                   key={row.id}
-                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5"
+                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-4"
                 >
                   {/* Top on Mobile / Left on Tablet+: Row Number + Syllables + Mobile Play */}
-                  <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto">
-                    <div className="flex items-center gap-1.5 sm:gap-3">
-                      <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none">
+                  <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5 sm:gap-3 min-w-0">
+                      <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none shrink-0">
                         {rowIndex + 1}.
                       </span>
 
@@ -428,10 +428,10 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
           </div>
         </section>
 
-        {/* Right Control & Concept Deck */}
-        <aside className="md:col-span-5 lg:col-span-4 space-y-5">
+        {/* Right Control & Concept Deck: 2-col grid on Tablet (md:), stacked sidebar on Desktop (lg:) */}
+        <aside className="min-w-0 lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-4 lg:gap-5">
           {/* Progress Card */}
-          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+          <div className="bg-white border border-stone-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-stone-900">វឌ្ឍនភាពមេរៀន</h2>
               <span className="text-sm font-bold text-emerald-700 tabular-nums">

@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Private Google-authenticated learner/teacher profile and reading progress",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in user",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "completedRowIds": {
+          "type": "array",
+          "description": "List of completed reading row IDs (max 500)"
+        },
+        "hiddenVocabIds": {
+          "type": "array",
+          "description": "List of hidden built-in vocabulary IDs (max 100)"
+        },
+        "totalStars": {
+          "type": "integer",
+          "description": "Total stars earned by the learner"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "completedRowIds",
+        "hiddenVocabIds",
+        "totalStars",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomLesson": {
+      "title": "CustomLesson",
+      "description": "User-created custom Khmer picture-reading lesson",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Lesson header title (e.g. ចា ចា)",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Lesson subtitle metadata",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "rows": {
+          "type": "array",
+          "description": "Reading rows containing syllables and pictureId (max 12)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subtitle",
+        "rows",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomVocabItem": {
+      "title": "CustomVocabItem",
+      "description": "User-imported or customized picture-word card",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "description": "Khmer vocabulary word",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "readingHint": {
+          "type": "string",
+          "description": "Optional reading or visual hint",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Khmer vocabulary category",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "description": "Compressed image data URL (max 250KB)",
+          "minLength": 0,
+          "maxLength": 250000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "word",
+        "readingHint",
+        "category",
+        "imageDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProgress" },
+      "description": "Private user profile, stars, completed rows, and hidden built-in vocab IDs"
+    },
+    "/users/{userId}/customLessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/CustomLesson" },
+      "description": "Custom picture-reading lessons owned by the user"
+    },
+    "/users/{userId}/customVocab/{vocabId}": {
+      "schema": { "$ref": "#/entities/CustomVocabItem" },
+      "description": "Custom or overridden picture-word cards owned by the user"
+    }
+  }
+}

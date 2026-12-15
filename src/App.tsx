@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Play, Star } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { Cloud, LogIn, LogOut, Star } from 'lucide-react';
 import {
   BUILT_IN_VOCABULARY,
   DEFAULT_LESSONS,
@@ -10,6 +11,15 @@ import { ReadingStage } from './components/ReadingStage';
 import { SyllableBlender } from './components/SyllableBlender';
 import { QuizGame } from './components/QuizGame';
 import { LessonBuilder } from './components/LessonBuilder';
+import { auth, signInWithGoogle, signOutUser, testConnection } from './firebase';
+import {
+  deleteCustomLessonDoc,
+  deleteCustomVocabDoc,
+  ensureAndLoadCloudUser,
+  saveCustomLessonDoc,
+  saveCustomVocabDoc,
+  saveUserProgressDoc,
+} from './services/cloudSync';
 
 const STORAGE_KEYS = {
   completedRows: 'aan_sabay_completed_rows_v1',
@@ -31,7 +41,14 @@ const BUILT_IN_ID_SET = new Set<string>(Object.keys(BUILT_IN_VOCABULARY));
 export default function App() {
   const [mode, setMode] = useState<AppMode>('read');
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [autoPlaySignal, setAutoPlaySignal] = useState(0);
+  const [autoPlaySignal] = useState(0);
+
+  // Firebase Auth & Sync State
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+  const [isCloudLoaded, setIsCloudLoaded] = useState(false);
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -78,6 +95,81 @@ export default function App() {
     }
   });
 
+  // Keep latest state ref for initial cloud merge on login
+  const latestLocalRef = useRef({
+    completedRowIds,
+    hiddenVocabIds,
+    totalStars,
+    customLessons,
+    customVocab,
+  });
+  latestLocalRef.current = {
+    completedRowIds,
+    hiddenVocabIds,
+    totalStars,
+    customLessons,
+    customVocab,
+  };
+
+  const lastSavedProgressSignature = useRef<string>('');
+
+  useEffect(() => {
+    testConnection();
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setIsCloudLoaded(false);
+        lastSavedProgressSignature.current = '';
+        return;
+      }
+
+      try {
+        const bundle = await ensureAndLoadCloudUser(nextUser, latestLocalRef.current);
+        setCompletedRowIds(bundle.completedRowIds);
+        setHiddenVocabIds(bundle.hiddenVocabIds);
+        setTotalStars(bundle.totalStars);
+        setCustomLessons(bundle.customLessons);
+        setCustomVocab(bundle.customVocab);
+        lastSavedProgressSignature.current = JSON.stringify({
+          completedRowIds: bundle.completedRowIds,
+          hiddenVocabIds: bundle.hiddenVocabIds,
+          totalStars: bundle.totalStars,
+        });
+        setIsCloudLoaded(true);
+        setAuthMessage('');
+      } catch (err) {
+        console.error('Cloud load error:', err);
+        setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Debounced cloud sync for user progress (completedRowIds, hiddenVocabIds, totalStars)
+  useEffect(() => {
+    if (!authReady || !user || !isCloudLoaded) return;
+    const signature = JSON.stringify({
+      completedRowIds,
+      hiddenVocabIds,
+      totalStars,
+    });
+    if (signature === lastSavedProgressSignature.current) return;
+
+    const timer = window.setTimeout(() => {
+      saveUserProgressDoc(user, completedRowIds, hiddenVocabIds, totalStars)
+        .then(() => {
+          lastSavedProgressSignature.current = signature;
+        })
+        .catch((err) => {
+          console.error('Cloud save progress error:', err);
+        });
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, isCloudLoaded, completedRowIds, hiddenVocabIds, totalStars]);
+
   const { vocabMap, vocabList } = useMemo(() => {
     const map: Record<string, VocabItem> = { ...BUILT_IN_VOCABULARY };
     const extra: VocabItem[] = [];
@@ -106,6 +198,7 @@ export default function App() {
   const allLessons = [...DEFAULT_LESSONS, ...customLessons];
   const [activeLessonId, setActiveLessonId] = useState<string>(DEFAULT_LESSONS[0].id);
 
+  // Persist local cache
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.customLessons, JSON.stringify(customLessons));
@@ -146,6 +239,32 @@ export default function App() {
     }
   }, [totalStars]);
 
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthMessage('');
+    try {
+      await signInWithGoogle();
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'auth/popup-blocked') {
+        setAuthMessage('កម្មវិធីរុករកបានបិទ Popup។ សូមអនុញ្ញាត Popup ដើម្បីចូលគណនី Google។');
+      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthMessage('ការចូលគណនី Google មិនបានសម្រេចទេ សូមសាកល្បងម្ដងទៀត។');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    try {
+      await signOutUser();
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleMarkRowCompleted = (rowId: string) => {
     setCompletedRowIds((prev) => {
       if (prev.includes(rowId)) return prev;
@@ -170,6 +289,8 @@ export default function App() {
     }[]
   ) => {
     const unhideIds: string[] = [];
+    const itemsToSync: VocabItem[] = [];
+
     setCustomVocab((prev) => {
       const next = [...prev];
       items.forEach((item, idx) => {
@@ -185,6 +306,7 @@ export default function App() {
             category: base?.category || item.category,
             imageDataUrl: item.imageDataUrl,
           };
+          itemsToSync.push(updated);
           if (existingIdx >= 0) {
             next[existingIdx] = updated;
           } else {
@@ -192,13 +314,15 @@ export default function App() {
           }
         } else {
           const newId = `imported-${Date.now()}-${idx}`;
-          next.unshift({
+          const created: VocabItem = {
             id: newId,
             word: cleanWord,
             readingHint: cleanWord,
             category: item.category,
             imageDataUrl: item.imageDataUrl,
-          });
+          };
+          itemsToSync.push(created);
+          next.unshift(created);
         }
       });
       return next;
@@ -206,6 +330,14 @@ export default function App() {
 
     if (unhideIds.length > 0) {
       setHiddenVocabIds((prev) => prev.filter((id) => !unhideIds.includes(id)));
+    }
+
+    if (user) {
+      itemsToSync.forEach((item) => {
+        saveCustomVocabDoc(user.uid, item).catch((err) =>
+          console.error('Sync imported vocab error:', err)
+        );
+      });
     }
   };
 
@@ -217,6 +349,11 @@ export default function App() {
       }
       return [updatedItem, ...prev];
     });
+    if (user) {
+      saveCustomVocabDoc(user.uid, updatedItem).catch((err) =>
+        console.error('Sync updated vocab error:', err)
+      );
+    }
   };
 
   const handleDeleteVocabItem = (id: string) => {
@@ -226,22 +363,47 @@ export default function App() {
     } else {
       setCustomVocab((prev) => prev.filter((item) => item.id !== id));
     }
+    if (user) {
+      deleteCustomVocabDoc(user.uid, id).catch((err) =>
+        console.error('Delete vocab doc error:', err)
+      );
+    }
   };
 
   const handleResetBuiltInVocabItem = (id: string) => {
     setCustomVocab((prev) => prev.filter((item) => item.id !== id));
     setHiddenVocabIds((prev) => prev.filter((hid) => hid !== id));
+    if (user) {
+      deleteCustomVocabDoc(user.uid, id).catch((err) =>
+        console.error('Reset vocab doc error:', err)
+      );
+    }
   };
 
   const handleRestoreAllDefaults = () => {
+    const builtInsToDelete = customVocab
+      .filter((item) => BUILT_IN_ID_SET.has(item.id))
+      .map((item) => item.id);
     setHiddenVocabIds([]);
     setCustomVocab((prev) => prev.filter((item) => !BUILT_IN_ID_SET.has(item.id)));
+    if (user) {
+      builtInsToDelete.forEach((id) => {
+        deleteCustomVocabDoc(user.uid, id).catch((err) =>
+          console.error('Restore vocab doc error:', err)
+        );
+      });
+    }
   };
 
   const handleCreateLesson = (newLesson: ReadingLesson) => {
     setCustomLessons((prev) => [...prev, newLesson]);
     setActiveLessonId(newLesson.id);
     setMode('read');
+    if (user) {
+      saveCustomLessonDoc(user.uid, newLesson).catch((err) =>
+        console.error('Sync custom lesson error:', err)
+      );
+    }
   };
 
   const handleDeleteCustomLesson = (lessonId: string) => {
@@ -249,14 +411,10 @@ export default function App() {
     if (activeLessonId === lessonId) {
       setActiveLessonId(DEFAULT_LESSONS[0].id);
     }
-  };
-
-  const handlePrimaryHeaderAction = () => {
-    if (mode !== 'read') {
-      setMode('read');
-      window.setTimeout(() => setAutoPlaySignal((n) => n + 1), 80);
-    } else {
-      setAutoPlaySignal((n) => n + 1);
+    if (user) {
+      deleteCustomLessonDoc(user.uid, lessonId).catch((err) =>
+        console.error('Delete custom lesson error:', err)
+      );
     }
   };
 
@@ -305,22 +463,63 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="hidden sm:flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={handlePrimaryHeaderAction}
-              className="px-4 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>អានតាមលំដាប់</span>
-            </button>
+          {/* Zone 3: Single Primary Account Action */}
+          <div className="flex items-center shrink-0">
+            {!authReady ? (
+              <span className="text-xs text-stone-400 whitespace-nowrap">កំពុងផ្ទៀងផ្ទាត់...</span>
+            ) : user ? (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleSignOut}
+                title={`គណនី៖ ${user.email || user.displayName || 'Google'} — ចុចដើម្បីចាកចេញ`}
+                className="px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Google'}
+                    referrerPolicy="no-referrer"
+                    className="w-5 h-5 rounded-full object-cover"
+                  />
+                ) : (
+                  <Cloud className="w-4 h-4 text-emerald-600" />
+                )}
+                <span className="max-w-[110px] truncate">
+                  {user.displayName || user.email || 'គណនី Google'}
+                </span>
+                <LogOut className="w-3.5 h-3.5 text-stone-400" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignIn}
+                className="px-4 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{authBusy ? 'កំពុងចូល...' : 'ចូលគណនី Google'}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Learning Canvas */}
-      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+        {authMessage && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3">
+            <span>{authMessage}</span>
+            <button
+              type="button"
+              onClick={() => setAuthMessage('')}
+              className="text-amber-700 hover:text-amber-950 underline"
+            >
+              បិទ
+            </button>
+          </div>
+        )}
+
         {mode === 'read' && (
           <ReadingStage
             lessons={allLessons}
@@ -370,7 +569,17 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="border-t border-stone-200 bg-white mt-auto">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
-          <span>អានសប្បាយ · កម្មវិធីរៀនអានភាសាខ្មែរតាមរូបភាពតំណាង</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>អានសប្បាយ · កម្មវិធីរៀនអានភាសាខ្មែរតាមរូបភាពតំណាង</span>
+            <span aria-hidden="true">·</span>
+            {user ? (
+              <span className="text-emerald-700 font-medium">
+                បានភ្ជាប់គណនី Google ({user.email}) ដើម្បីរក្សាទុកទិន្នន័យ
+              </span>
+            ) : (
+              <span>ចូលគណនី Google ដើម្បីរក្សាទុកទិន្នន័យឆ្លងឧបករណ៍</span>
+            )}
+          </div>
           <div className="flex items-center gap-2 font-semibold text-stone-700 tabular-nums">
             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
             <span>ផ្កាយលើកទឹកចិត្ត៖ {totalStars}</span>

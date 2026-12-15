@@ -13,7 +13,20 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { ReadingLesson, VocabCategory, VocabItem } from '../types/reading';
+import {
+  AccessRequest,
+  AccessStatus,
+  ReadingLesson,
+  VocabCategory,
+  VocabItem,
+} from '../types/reading';
+
+export const ADMIN_EMAIL = 'veryquiet63@gmail.com';
+
+export function isAdminUser(user: User | null): boolean {
+  if (!user?.email) return false;
+  return user.email.toLowerCase() === ADMIN_EMAIL && user.emailVerified !== false;
+}
 
 function clampStringList(list: string[], maxItems: number): string[] {
   return Array.from(new Set(list))
@@ -24,6 +37,153 @@ function clampStringList(list: string[], maxItems: number): string[] {
 function clampStars(stars: number): number {
   if (!Number.isFinite(stars)) return 0;
   return Math.min(1000000, Math.max(0, Math.floor(stars)));
+}
+
+function toMillis(val: unknown): number | undefined {
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return undefined;
+}
+
+function mapAccessRequest(id: string, data: Record<string, unknown>): AccessRequest {
+  const rawStatus = data.status;
+  const status: AccessStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : id,
+    email: typeof data.email === 'string' ? data.email : '',
+    displayName: typeof data.displayName === 'string' ? data.displayName : '',
+    photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+    note: typeof data.note === 'string' ? data.note : '',
+    status,
+    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : '',
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+export async function fetchMyAccessRequest(uid: string): Promise<AccessRequest | null> {
+  const path = `accessRequests/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'accessRequests', uid));
+    if (!snap.exists()) return null;
+    return mapAccessRequest(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function submitOrUpdateAccessRequest(
+  user: User,
+  note: string
+): Promise<AccessRequest> {
+  const path = `accessRequests/${user.uid}`;
+  const docRef = doc(db, 'accessRequests', user.uid);
+  const cleanNote = note.trim().slice(0, 200);
+  const cleanName = (user.displayName || '').slice(0, 100);
+  const cleanPhoto = (user.photoURL || '').slice(0, 500);
+  const cleanEmail = (user.email || '').slice(0, 200);
+
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      const current = mapAccessRequest(existing.id, existing.data() as Record<string, unknown>);
+      if (current.status === 'approved') {
+        return current;
+      }
+      await updateDoc(docRef, {
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        note: cleanNote,
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...current,
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        note: cleanNote,
+        status: 'pending',
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    await setDoc(docRef, {
+      uid: user.uid,
+      email: cleanEmail,
+      displayName: cleanName,
+      photoURL: cleanPhoto,
+      note: cleanNote,
+      status: 'pending',
+      reviewedBy: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      uid: user.uid,
+      email: cleanEmail,
+      displayName: cleanName,
+      photoURL: cleanPhoto,
+      note: cleanNote,
+      status: 'pending',
+      reviewedBy: '',
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function listAllAccessRequests(): Promise<AccessRequest[]> {
+  const path = 'accessRequests';
+  try {
+    const snap = await getDocs(query(collection(db, 'accessRequests'), limit(100)));
+    const items = snap.docs.map((d) =>
+      mapAccessRequest(d.id, d.data() as Record<string, unknown>)
+    );
+    const rank: Record<AccessStatus, number> = {
+      pending: 0,
+      rejected: 1,
+      approved: 2,
+    };
+    return items.sort((a, b) => {
+      if (rank[a.status] !== rank[b.status]) {
+        return rank[a.status] - rank[b.status];
+      }
+      return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function reviewAccessRequest(
+  targetUid: string,
+  status: AccessStatus,
+  adminEmail: string
+): Promise<void> {
+  const path = `accessRequests/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'accessRequests', targetUid), {
+      status,
+      reviewedBy: adminEmail.slice(0, 200),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessRequestDoc(targetUid: string): Promise<void> {
+  const path = `accessRequests/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'accessRequests', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export interface CloudUserBundle {

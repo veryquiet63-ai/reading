@@ -1,5 +1,76 @@
 {
   "entities": {
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "User access approval request reviewed by the Gmail admin before using the app",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of requesting user",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Gmail address of requesting user",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google profile",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from user requesting approval",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Approval status set by admin"
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Admin email that reviewed the request",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "note",
+        "status",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "UserProgress": {
       "title": "UserProgress",
       "description": "Private Google-authenticated learner/teacher profile and reading progress",
@@ -172,17 +243,21 @@
     }
   },
   "firestore": {
+    "/accessRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Access approval requests submitted by signed-in users and approved/rejected by the admin"
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProgress" },
-      "description": "Private user profile, stars, completed rows, and hidden built-in vocab IDs"
+      "description": "Private user profile, stars, completed rows, and hidden built-in vocab IDs (approved users or admin only)"
     },
     "/users/{userId}/customLessons/{lessonId}": {
       "schema": { "$ref": "#/entities/CustomLesson" },
-      "description": "Custom picture-reading lessons owned by the user"
+      "description": "Custom picture-reading lessons owned by the approved user"
     },
     "/users/{userId}/customVocab/{vocabId}": {
       "schema": { "$ref": "#/entities/CustomVocabItem" },
-      "description": "Custom or overridden picture-word cards owned by the user"
+      "description": "Custom or overridden picture-word cards owned by the approved user"
     }
   }
 }

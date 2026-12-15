@@ -66,3 +66,18 @@ export interface PromptWordEntry {
   word: string;
   englishHint: string;
 }
+
+export type AccessStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AccessRequest {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  note: string;
+  status: AccessStatus;
+  reviewedBy: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+

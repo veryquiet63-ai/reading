@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   PlusCircle,
+  ShieldCheck,
   Star,
 } from 'lucide-react';
 import {
@@ -15,21 +16,37 @@ import {
   DEFAULT_LESSONS,
   VOCAB_LIST,
 } from './data/khmerLessons';
-import { AppMode, ReadingLesson, VocabCategory, VocabItem } from './types/reading';
+import {
+  AccessRequest,
+  AccessStatus,
+  AppMode,
+  ReadingLesson,
+  VocabCategory,
+  VocabItem,
+} from './types/reading';
 import { ReadingStage } from './components/ReadingStage';
 import { SyllableBlender } from './components/SyllableBlender';
 import { QuizGame } from './components/QuizGame';
 import { LessonBuilder } from './components/LessonBuilder';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { AccessGate } from './components/AccessGate';
+import { AdminApprovalsModal } from './components/AdminApprovalsModal';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './firebase';
 import {
+  ADMIN_EMAIL,
+  deleteAccessRequestDoc,
   deleteCustomLessonDoc,
   deleteCustomVocabDoc,
   ensureAndLoadCloudUser,
+  fetchMyAccessRequest,
+  isAdminUser,
+  listAllAccessRequests,
+  reviewAccessRequest,
   saveCustomLessonDoc,
   saveCustomVocabDoc,
   saveUserProgressDoc,
+  submitOrUpdateAccessRequest,
 } from './services/cloudSync';
 
 const STORAGE_KEYS = {
@@ -65,6 +82,16 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [isCloudLoaded, setIsCloudLoaded] = useState(false);
+
+  // Admin Approval Gate State
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [accessRequest, setAccessRequest] = useState<AccessRequest | null>(null);
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminRequests, setAdminRequests] = useState<AccessRequest[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusyUid, setAdminBusyUid] = useState<string | null>(null);
+  const [adminError, setAdminError] = useState('');
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -128,6 +155,22 @@ export default function App() {
 
   const lastSavedProgressSignature = useRef<string>('');
 
+  const loadCloudBundleForUser = async (targetUser: User) => {
+    const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current);
+    setCompletedRowIds(bundle.completedRowIds);
+    setHiddenVocabIds(bundle.hiddenVocabIds);
+    setTotalStars(bundle.totalStars);
+    setCustomLessons(bundle.customLessons);
+    setCustomVocab(bundle.customVocab);
+    lastSavedProgressSignature.current = JSON.stringify({
+      completedRowIds: bundle.completedRowIds,
+      hiddenVocabIds: bundle.hiddenVocabIds,
+      totalStars: bundle.totalStars,
+    });
+    setIsCloudLoaded(true);
+    setAuthMessage('');
+  };
+
   useEffect(() => {
     testConnection();
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -136,27 +179,47 @@ export default function App() {
 
       if (!nextUser) {
         setIsCloudLoaded(false);
+        setAccessRequest(null);
+        setCheckingAccess(false);
+        setAdminRequests([]);
+        setAdminModalOpen(false);
         lastSavedProgressSignature.current = '';
         return;
       }
 
+      if (isAdminUser(nextUser)) {
+        setCheckingAccess(false);
+        setAccessRequest(null);
+        try {
+          await loadCloudBundleForUser(nextUser);
+        } catch (err) {
+          console.error('Cloud load error:', err);
+          setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
+        }
+        try {
+          const allRequests = await listAllAccessRequests();
+          setAdminRequests(allRequests);
+        } catch (err) {
+          console.error('Admin requests load error:', err);
+        }
+        return;
+      }
+
+      setCheckingAccess(true);
+      setIsCloudLoaded(false);
       try {
-        const bundle = await ensureAndLoadCloudUser(nextUser, latestLocalRef.current);
-        setCompletedRowIds(bundle.completedRowIds);
-        setHiddenVocabIds(bundle.hiddenVocabIds);
-        setTotalStars(bundle.totalStars);
-        setCustomLessons(bundle.customLessons);
-        setCustomVocab(bundle.customVocab);
-        lastSavedProgressSignature.current = JSON.stringify({
-          completedRowIds: bundle.completedRowIds,
-          hiddenVocabIds: bundle.hiddenVocabIds,
-          totalStars: bundle.totalStars,
-        });
-        setIsCloudLoaded(true);
-        setAuthMessage('');
+        const myReq = await fetchMyAccessRequest(nextUser.uid);
+        setAccessRequest(myReq);
+        if (myReq?.status === 'approved') {
+          await loadCloudBundleForUser(nextUser);
+        } else {
+          setAuthMessage('');
+        }
       } catch (err) {
-        console.error('Cloud load error:', err);
-        setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
+        console.error('Access check error:', err);
+        setAuthMessage('មិនអាចពិនិត្យសិទ្ធិចូលប្រើបានទេ។ សូមព្យាយាមម្ដងទៀត។');
+      } finally {
+        setCheckingAccess(false);
       }
     });
     return unsubscribe;
@@ -275,6 +338,99 @@ export default function App() {
       await signOutUser();
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleSubmitAccessRequest = async (note: string) => {
+    if (!user) return;
+    setAccessBusy(true);
+    setAuthMessage('');
+    try {
+      const updated = await submitOrUpdateAccessRequest(user, note);
+      setAccessRequest(updated);
+      if (updated.status === 'approved') {
+        await loadCloudBundleForUser(user);
+      }
+    } catch (err) {
+      console.error('Submit access request error:', err);
+      setAuthMessage('មិនអាចផ្ញើសំណើសុំការអនុម័តបានទេ។ សូមសាកល្បងម្ដងទៀត។');
+    } finally {
+      setAccessBusy(false);
+    }
+  };
+
+  const handleRefreshAccess = async () => {
+    if (!user) return;
+    setAccessBusy(true);
+    setAuthMessage('');
+    try {
+      const latest = await fetchMyAccessRequest(user.uid);
+      setAccessRequest(latest);
+      if (latest?.status === 'approved') {
+        await loadCloudBundleForUser(user);
+      }
+    } catch (err) {
+      console.error('Refresh access error:', err);
+      setAuthMessage('មិនអាចពិនិត្យស្ថានភាពឡើងវិញបានទេ។');
+    } finally {
+      setAccessBusy(false);
+    }
+  };
+
+  const handleRefreshAdminRequests = async () => {
+    if (!isAdminUser(user)) return;
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const items = await listAllAccessRequests();
+      setAdminRequests(items);
+    } catch (err) {
+      console.error('List access requests error:', err);
+      setAdminError('មិនអាចទាញយកបញ្ជីសំណើបានទេ។');
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const handleOpenAdminModal = async () => {
+    setAdminModalOpen(true);
+    await handleRefreshAdminRequests();
+  };
+
+  const handleReviewAccessRequest = async (targetUid: string, status: AccessStatus) => {
+    if (!user || !isAdminUser(user)) return;
+    setAdminBusyUid(targetUid);
+    setAdminError('');
+    try {
+      const reviewer = user.email || ADMIN_EMAIL;
+      await reviewAccessRequest(targetUid, status, reviewer);
+      setAdminRequests((prev) =>
+        prev.map((item) =>
+          item.uid === targetUid
+            ? { ...item, status, reviewedBy: reviewer, updatedAtMs: Date.now() }
+            : item
+        )
+      );
+    } catch (err) {
+      console.error('Review access request error:', err);
+      setAdminError('មិនអាចធ្វើបច្ចុប្បន្នភាពស្ថានភាពបានទេ។');
+    } finally {
+      setAdminBusyUid(null);
+    }
+  };
+
+  const handleDeleteAccessRequest = async (targetUid: string) => {
+    if (!isAdminUser(user)) return;
+    setAdminBusyUid(targetUid);
+    setAdminError('');
+    try {
+      await deleteAccessRequestDoc(targetUid);
+      setAdminRequests((prev) => prev.filter((item) => item.uid !== targetUid));
+    } catch (err) {
+      console.error('Delete access request error:', err);
+      setAdminError('មិនអាចលុបសំណើបានទេ។');
+    } finally {
+      setAdminBusyUid(null);
     }
   };
 
@@ -435,6 +591,32 @@ export default function App() {
     hiddenVocabIds.length > 0 ||
     customVocab.some((item) => BUILT_IN_ID_SET.has(item.id));
 
+  const userIsAdmin = isAdminUser(user);
+  const hasAppAccess = Boolean(
+    authReady && user && (userIsAdmin || accessRequest?.status === 'approved')
+  );
+  const pendingApprovalCount = adminRequests.filter((r) => r.status === 'pending').length;
+
+  if (!hasAppAccess) {
+    return (
+      <>
+        <AccessGate
+          authReady={authReady}
+          user={user}
+          checkingAccess={checkingAccess}
+          accessRequest={accessRequest}
+          busy={authBusy || accessBusy}
+          errorMessage={authMessage}
+          onGoogleSignIn={handleGoogleSignIn}
+          onSignOut={handleSignOut}
+          onSubmitRequest={handleSubmitAccessRequest}
+          onRefreshAccess={handleRefreshAccess}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-stone-900">
       {/* Top Bar: Compact 2-slot on Mobile (nav moved to thumb bottom bar), 3-zone on Tablet/Desktop */}
@@ -533,6 +715,27 @@ export default function App() {
         id="top"
         className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 md:py-8 space-y-5"
       >
+        {userIsAdmin && (
+          <div className="bg-white border border-stone-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-stone-700">
+              <ShieldCheck className="w-4 h-4 text-[#E11D74] shrink-0" />
+              <span className="font-semibold text-stone-900">Admin: {ADMIN_EMAIL}</span>
+              <span aria-hidden="true" className="text-stone-300">·</span>
+              <span className={pendingApprovalCount > 0 ? 'font-semibold text-amber-700' : 'text-stone-500'}>
+                សំណើរង់ចាំអនុម័ត៖ {pendingApprovalCount}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenAdminModal}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-1.5"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>គ្រប់គ្រងការអនុម័ត</span>
+            </button>
+          </div>
+        )}
+
         {authMessage && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3">
             <span>{authMessage}</span>
@@ -644,6 +847,20 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {userIsAdmin && (
+        <AdminApprovalsModal
+          isOpen={adminModalOpen}
+          requests={adminRequests}
+          loading={adminLoading}
+          busyUid={adminBusyUid}
+          errorMessage={adminError}
+          onClose={() => setAdminModalOpen(false)}
+          onRefresh={handleRefreshAdminRequests}
+          onReview={handleReviewAccessRequest}
+          onDelete={handleDeleteAccessRequest}
+        />
+      )}
 
       <OfflineIndicator />
     </div>

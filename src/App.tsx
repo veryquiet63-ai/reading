@@ -16,6 +16,7 @@ const STORAGE_KEYS = {
   customLessons: 'aan_sabay_custom_lessons_v1',
   totalStars: 'aan_sabay_total_stars_v1',
   customVocab: 'aan_sabay_custom_vocab_v1',
+  hiddenVocabIds: 'aan_sabay_hidden_vocab_v1',
 };
 
 const NAV_ITEMS: { id: AppMode; label: string }[] = [
@@ -50,6 +51,15 @@ export default function App() {
     }
   });
 
+  const [hiddenVocabIds, setHiddenVocabIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.hiddenVocabIds);
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [completedRowIds, setCompletedRowIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.completedRows);
@@ -71,23 +81,27 @@ export default function App() {
   const { vocabMap, vocabList } = useMemo(() => {
     const map: Record<string, VocabItem> = { ...BUILT_IN_VOCABULARY };
     const extra: VocabItem[] = [];
+    const hiddenSet = new Set(hiddenVocabIds);
 
     customVocab.forEach((item) => {
       if (BUILT_IN_ID_SET.has(item.id)) {
         map[item.id] = { ...map[item.id], ...item };
       } else {
         map[item.id] = item;
-        extra.push(item);
+        if (!hiddenSet.has(item.id)) {
+          extra.push(item);
+        }
       }
     });
 
-    // Place newly imported custom picture-words right at the top or alongside built-in ones
-    const orderedBuiltIns = VOCAB_LIST.map((base) => map[base.id]);
+    const visibleBuiltIns = VOCAB_LIST.filter((base) => !hiddenSet.has(base.id)).map(
+      (base) => map[base.id]
+    );
     return {
       vocabMap: map,
-      vocabList: [...extra, ...orderedBuiltIns],
+      vocabList: [...extra, ...visibleBuiltIns],
     };
-  }, [customVocab]);
+  }, [customVocab, hiddenVocabIds]);
 
   const allLessons = [...DEFAULT_LESSONS, ...customLessons];
   const [activeLessonId, setActiveLessonId] = useState<string>(DEFAULT_LESSONS[0].id);
@@ -107,6 +121,14 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [customVocab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.hiddenVocabIds, JSON.stringify(hiddenVocabIds));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [hiddenVocabIds]);
 
   useEffect(() => {
     try {
@@ -147,11 +169,13 @@ export default function App() {
       replaceExistingId?: string;
     }[]
   ) => {
+    const unhideIds: string[] = [];
     setCustomVocab((prev) => {
       const next = [...prev];
       items.forEach((item, idx) => {
         const cleanWord = item.word.trim();
         if (item.replaceExistingId) {
+          unhideIds.push(item.replaceExistingId);
           const existingIdx = next.findIndex((v) => v.id === item.replaceExistingId);
           const base = vocabMap[item.replaceExistingId];
           const updated: VocabItem = {
@@ -179,10 +203,39 @@ export default function App() {
       });
       return next;
     });
+
+    if (unhideIds.length > 0) {
+      setHiddenVocabIds((prev) => prev.filter((id) => !unhideIds.includes(id)));
+    }
   };
 
-  const handleRemoveCustomVocab = (id: string) => {
+  const handleUpdateVocabItem = (updatedItem: VocabItem) => {
+    setCustomVocab((prev) => {
+      const idx = prev.findIndex((v) => v.id === updatedItem.id);
+      if (idx >= 0) {
+        return prev.map((v) => (v.id === updatedItem.id ? updatedItem : v));
+      }
+      return [updatedItem, ...prev];
+    });
+  };
+
+  const handleDeleteVocabItem = (id: string) => {
+    if (BUILT_IN_ID_SET.has(id)) {
+      setHiddenVocabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      setCustomVocab((prev) => prev.filter((item) => item.id !== id));
+    } else {
+      setCustomVocab((prev) => prev.filter((item) => item.id !== id));
+    }
+  };
+
+  const handleResetBuiltInVocabItem = (id: string) => {
     setCustomVocab((prev) => prev.filter((item) => item.id !== id));
+    setHiddenVocabIds((prev) => prev.filter((hid) => hid !== id));
+  };
+
+  const handleRestoreAllDefaults = () => {
+    setHiddenVocabIds([]);
+    setCustomVocab((prev) => prev.filter((item) => !BUILT_IN_ID_SET.has(item.id)));
   };
 
   const handleCreateLesson = (newLesson: ReadingLesson) => {
@@ -206,6 +259,10 @@ export default function App() {
       setAutoPlaySignal((n) => n + 1);
     }
   };
+
+  const hasModifiedOrHiddenDefaults =
+    hiddenVocabIds.length > 0 ||
+    customVocab.some((item) => BUILT_IN_ID_SET.has(item.id));
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-stone-900">
@@ -299,8 +356,12 @@ export default function App() {
             vocabList={vocabList}
             vocabMap={vocabMap}
             builtInIds={BUILT_IN_ID_SET}
+            hasModifiedDefaults={hasModifiedOrHiddenDefaults}
             onImportVocabItems={handleImportVocabItems}
-            onRemoveCustomVocab={handleRemoveCustomVocab}
+            onUpdateVocabItem={handleUpdateVocabItem}
+            onDeleteVocabItem={handleDeleteVocabItem}
+            onResetBuiltInVocabItem={handleResetBuiltInVocabItem}
+            onRestoreAllDefaults={handleRestoreAllDefaults}
             onCreateLesson={handleCreateLesson}
           />
         )}

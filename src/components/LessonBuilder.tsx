@@ -1,7 +1,23 @@
-import React, { useState } from 'react';
-import { Check, ImagePlus, PlusCircle, RotateCcw, Trash2, Wand2 } from 'lucide-react';
-import { PictureId, ReadingLesson, VocabCategory, VocabItem } from '../types/reading';
+import React, { useRef, useState } from 'react';
+import {
+  Check,
+  ImagePlus,
+  Pencil,
+  PlusCircle,
+  RotateCcw,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
+import {
+  PictureId,
+  ReadingLesson,
+  VocabCategory,
+  VocabItem,
+} from '../types/reading';
 import { playSuccessFanfare } from '../utils/audio';
+import { compressImageToDataUrl } from '../utils/imageImport';
 import { PictureIllustration } from './PictureIllustration';
 import { PromptImageStudio } from './PromptImageStudio';
 
@@ -10,6 +26,7 @@ interface LessonBuilderProps {
   vocabList: VocabItem[];
   vocabMap: Record<string, VocabItem>;
   builtInIds: Set<string>;
+  hasModifiedDefaults: boolean;
   onImportVocabItems: (
     items: {
       word: string;
@@ -18,20 +35,36 @@ interface LessonBuilderProps {
       replaceExistingId?: string;
     }[]
   ) => void;
-  onRemoveCustomVocab: (id: string) => void;
+  onUpdateVocabItem: (item: VocabItem) => void;
+  onDeleteVocabItem: (id: string) => void;
+  onResetBuiltInVocabItem: (id: string) => void;
+  onRestoreAllDefaults: () => void;
   onCreateLesson: (lesson: ReadingLesson) => void;
 }
 
 const PRESET_SUBJECTS = ['ខា', 'កិ', 'ចា', 'កា', 'តា', 'បា', 'មី'];
 const PRESET_VERBS = ['ឆា', 'ទិញ', 'រក', 'ញ៉ាំ', 'មើល'];
+const CATEGORIES: VocabCategory[] = [
+  'បន្លែ',
+  'ម្ហូប',
+  'ផ្លែឈើ',
+  'អាហារ',
+  'សត្វ',
+  'វត្ថុ',
+  'ផ្សេងៗ',
+];
 
 export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   soundEnabled,
   vocabList,
   vocabMap,
   builtInIds,
+  hasModifiedDefaults,
   onImportVocabItems,
-  onRemoveCustomVocab,
+  onUpdateVocabItem,
+  onDeleteVocabItem,
+  onResetBuiltInVocabItem,
+  onRestoreAllDefaults,
   onCreateLesson,
 }) => {
   const [subject, setSubject] = useState('ចា');
@@ -43,8 +76,13 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     'rice',
   ]);
   const [studioMode, setStudioMode] = useState<'closed' | 'export' | 'import'>('closed');
+  const [manageMode, setManageMode] = useState(false);
+  const [editingItem, setEditingItem] = useState<VocabItem | null>(null);
+  const [editError, setEditError] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [importNotice, setImportNotice] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
+
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const cleanSubject = subject.trim() || 'ខា';
   const cleanVerb = verb.trim() || 'ឆា';
@@ -60,6 +98,45 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       }
       return [...prev, id];
     });
+  };
+
+  const handleStartEdit = (item: VocabItem) => {
+    setEditError('');
+    setEditingItem({ ...item });
+  };
+
+  const handleEditImageUpload = async (file: File) => {
+    if (!editingItem) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 320);
+      setEditingItem((prev) => (prev ? { ...prev, imageDataUrl: dataUrl } : null));
+      setEditError('');
+    } catch {
+      setEditError('មិនអាចបើកឯកសាររូបភាពនេះបានទេ។');
+    }
+  };
+
+  const handleSaveEdit = () => {
+    if (!editingItem) return;
+    if (!editingItem.word.trim()) {
+      setEditError('សូមបញ្ចូលពាក្យខ្មែរសម្រាប់រូបភាពនេះ។');
+      return;
+    }
+    onUpdateVocabItem({
+      ...editingItem,
+      word: editingItem.word.trim(),
+    });
+    setNoticeMsg(`បានកែសម្រួល «${editingItem.word.trim()}» រួចរាល់!`);
+    setEditingItem(null);
+  };
+
+  const handleDeleteCard = (item: VocabItem) => {
+    setSelectedPictures((prev) => prev.filter((id) => id !== item.id));
+    if (editingItem?.id === item.id) {
+      setEditingItem(null);
+    }
+    onDeleteVocabItem(item.id);
+    setNoticeMsg(`បានលុបរូប «${item.word}» ចេញពីបញ្ជី។`);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -172,7 +249,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
           </div>
         </div>
 
-        {/* Section 3: Picture Gallery Picker + AI Prompt Export / Batch Import */}
+        {/* Section 3: Picture Gallery Picker + AI Prompt Export / Batch Import / Manage */}
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-sm font-bold text-stone-800">
@@ -183,7 +260,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             </span>
           </div>
 
-          {/* Export AI Prompt & Import Realistic Images Action Row */}
+          {/* Action Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -197,7 +274,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
               }`}
             >
               <Wand2 className="w-3.5 h-3.5" />
-              <span>គំរូនាំចេញ Prompt ឱ្យ AI បង្កើតរូបដូចពិត</span>
+              <span>គំរូនាំចេញ Prompt ឱ្យ AI</span>
             </button>
 
             <button
@@ -212,12 +289,53 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
               }`}
             >
               <ImagePlus className="w-3.5 h-3.5" />
-              <span>នាំចូលរូបភាពពី AI មកវិញ</span>
+              <span>នាំចូលរូបភាពពី AI</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setManageMode((prev) => !prev);
+                if (manageMode) setEditingItem(null);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                manageMode
+                  ? 'bg-stone-900 text-white border-stone-900'
+                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>{manageMode ? 'បិទការកែសម្រួល' : 'កែសម្រួល / លុបរូប'}</span>
+            </button>
+
+            {hasModifiedDefaults && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRestoreAllDefaults();
+                  setEditingItem(null);
+                  setNoticeMsg('បានស្ដាររូបតំណាងដើមទាំងអស់ឡើងវិញ!');
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>ស្ដាររូបដើមទាំងអស់</span>
+              </button>
+            )}
           </div>
 
-          {importNotice && (
-            <p className="text-xs font-semibold text-emerald-700">{importNotice}</p>
+          {noticeMsg && (
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2">
+              <span>{noticeMsg}</span>
+              <button
+                type="button"
+                onClick={() => setNoticeMsg('')}
+                className="text-emerald-700 hover:text-emerald-900"
+                aria-label="បិទសារ"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
 
           {studioMode !== 'closed' && (
@@ -227,70 +345,246 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
               onImportComplete={(items) => {
                 onImportVocabItems(items);
                 playSuccessFanfare(soundEnabled);
-                setImportNotice(`បាននាំចូលរូបភាពចំនួន ${items.length} រូបដោយជោគជ័យ!`);
+                setNoticeMsg(`បាននាំចូលរូបភាពចំនួន ${items.length} រូបដោយជោគជ័យ!`);
                 setStudioMode('closed');
               }}
               onClose={() => setStudioMode('closed')}
             />
           )}
 
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-            {vocabList.map((item) => {
-              const isSelected = selectedPictures.includes(item.id);
-              const isCustomItem = !builtInIds.has(item.id);
-              const hasRealisticOverride = builtInIds.has(item.id) && Boolean(item.imageDataUrl);
+          {/* Inline Single Picture Card Editor */}
+          {editingItem && (
+            <div className="bg-stone-50 border border-stone-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+                <h3 className="text-sm font-bold text-stone-900">
+                  កែសម្រួលរូបតំណាងពាក្យ
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="p-1 text-stone-500 hover:text-stone-900"
+                  aria-label="បិទ"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              return (
-                <div key={item.id} className="relative group">
-                  <button
-                    type="button"
-                    onClick={() => togglePicture(item.id)}
-                    className={`w-full p-2.5 rounded-xl border-2 flex flex-col items-center gap-1.5 transition-all ${
-                      isSelected
-                        ? 'bg-pink-50/70 border-pink-500 shadow-xs'
-                        : 'bg-white border-stone-200 hover:border-stone-300'
-                    }`}
-                  >
-                    {isSelected && (
-                      <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-pink-600 text-white flex items-center justify-center z-10">
-                        <Check className="w-3 h-3" />
-                      </span>
-                    )}
-                    <PictureIllustration
-                      id={item.id}
-                      imageUrl={item.imageDataUrl}
-                      alt={item.word}
-                      className="w-14 h-14"
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="p-3 rounded-2xl bg-white border border-stone-200 shrink-0">
+                  <PictureIllustration
+                    id={editingItem.id}
+                    imageUrl={editingItem.imageDataUrl}
+                    alt={editingItem.word}
+                    className="w-20 h-20"
+                  />
+                </div>
+
+                <div className="flex-1 w-full space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="edit-word-input"
+                        className="block text-xs font-bold text-stone-700 mb-1"
+                      >
+                        ពាក្យខ្មែរ
+                      </label>
+                      <input
+                        id="edit-word-input"
+                        type="text"
+                        value={editingItem.word}
+                        onChange={(e) =>
+                          setEditingItem((prev) =>
+                            prev ? { ...prev, word: e.target.value } : null
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-khmer-textbook text-base font-bold text-stone-900 focus:outline-none focus:border-pink-500"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-cat-select"
+                        className="block text-xs font-bold text-stone-700 mb-1"
+                      >
+                        ប្រភេទ
+                      </label>
+                      <select
+                        id="edit-cat-select"
+                        value={editingItem.category}
+                        onChange={(e) =>
+                          setEditingItem((prev) =>
+                            prev
+                              ? { ...prev, category: e.target.value as VocabCategory }
+                              : null
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs sm:text-sm font-semibold text-stone-800 focus:outline-none focus:border-pink-500"
+                      >
+                        {CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={editFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          handleEditImageUpload(file);
+                          e.target.value = '';
+                        }
+                      }}
                     />
-                    <span className="font-khmer-textbook text-sm font-bold text-stone-800 truncate max-w-full">
-                      {item.word}
-                    </span>
-                  </button>
-
-                  {(isCustomItem || hasRealisticOverride) && (
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isCustomItem) {
-                          setSelectedPictures((prev) => prev.filter((id) => id !== item.id));
-                        }
-                        onRemoveCustomVocab(item.id);
-                      }}
-                      title={isCustomItem ? 'លុបរូបភាពនាំចូលនេះ' : 'ស្ដាររូបដើមវិញ'}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-white/95 border border-stone-200 text-stone-500 hover:text-rose-600 flex items-center justify-center shadow-xs transition-opacity z-10"
+                      onClick={() => editFileInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-stone-300 text-xs font-semibold text-stone-700 hover:border-pink-400 hover:text-pink-700 inline-flex items-center gap-1.5"
                     >
-                      {isCustomItem ? (
-                        <Trash2 className="w-3 h-3" />
-                      ) : (
-                        <RotateCcw className="w-3 h-3" />
-                      )}
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>ប្ដូររូបភាពថ្មី</span>
                     </button>
-                  )}
+
+                    {builtInIds.has(editingItem.id) && editingItem.imageDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetBuiltInVocabItem(editingItem.id);
+                          setEditingItem(null);
+                          setNoticeMsg('បានស្ដាររូបដើមឡើងវិញ!');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-800 hover:bg-amber-50 inline-flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>ប្រើរូបគំនូរដើមវិញ</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+
+              {editError && (
+                <p className="text-xs font-semibold text-rose-600">{editError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="px-4 py-2 rounded-xl bg-white border border-stone-200 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                >
+                  បោះបង់
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>រក្សាទុកការកែសម្រួល</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {vocabList.length === 0 ? (
+            <div className="p-8 rounded-2xl border border-dashed border-stone-300 text-center space-y-3">
+              <p className="text-sm text-stone-500">
+                មិនមានរូបតំណាងនៅក្នុងបញ្ជីទេ។
+              </p>
+              <button
+                type="button"
+                onClick={onRestoreAllDefaults}
+                className="px-4 py-2 rounded-xl bg-pink-600 text-white text-xs font-semibold hover:bg-pink-700 inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>ស្ដាររូបដើមទាំង ១៦ ឡើងវិញ</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+              {vocabList.map((item) => {
+                const isSelected = selectedPictures.includes(item.id);
+                const isEditingThis = editingItem?.id === item.id;
+
+                return (
+                  <div key={item.id} className="relative group">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        manageMode ? handleStartEdit(item) : togglePicture(item.id)
+                      }
+                      className={`w-full p-2.5 rounded-xl border-2 flex flex-col items-center gap-1.5 transition-all ${
+                        isEditingThis
+                          ? 'bg-amber-50 border-amber-500 shadow-xs'
+                          : isSelected && !manageMode
+                          ? 'bg-pink-50/70 border-pink-500 shadow-xs'
+                          : 'bg-white border-stone-200 hover:border-stone-300'
+                      }`}
+                    >
+                      {isSelected && !manageMode && (
+                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-pink-600 text-white flex items-center justify-center z-10">
+                          <Check className="w-3 h-3" />
+                        </span>
+                      )}
+                      <PictureIllustration
+                        id={item.id}
+                        imageUrl={item.imageDataUrl}
+                        alt={item.word}
+                        className="w-14 h-14"
+                      />
+                      <span className="font-khmer-textbook text-sm font-bold text-stone-800 truncate max-w-full">
+                        {item.word}
+                      </span>
+                    </button>
+
+                    {/* Edit & Delete Controls: always visible in Manage Mode, or on hover */}
+                    <div
+                      className={`absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none transition-opacity z-10 ${
+                        manageMode
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartEdit(item);
+                        }}
+                        title={`កែសម្រួល ${item.word}`}
+                        aria-label={`កែសម្រួល ${item.word}`}
+                        className="pointer-events-auto w-6 h-6 rounded-full bg-white border border-stone-200 text-stone-600 hover:text-amber-700 hover:border-amber-400 flex items-center justify-center shadow-xs"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+
+                      {(!isSelected || manageMode) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteCard(item);
+                          }}
+                          title={`លុប ${item.word}`}
+                          aria-label={`លុប ${item.word}`}
+                          className="pointer-events-auto w-6 h-6 rounded-full bg-white border border-stone-200 text-stone-500 hover:text-rose-600 hover:border-rose-400 flex items-center justify-center shadow-xs"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {errorMsg && (

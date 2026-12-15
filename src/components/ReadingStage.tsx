@@ -17,6 +17,7 @@ import {
   ReadingLesson,
   ReadingRow,
   ReadingSpeed,
+  VocabItem,
   WordVisibilityMode,
 } from '../types/reading';
 import {
@@ -30,6 +31,7 @@ import { PictureIllustration } from './PictureIllustration';
 
 interface ReadingStageProps {
   lessons: ReadingLesson[];
+  vocabMap: Record<string, VocabItem>;
   activeLessonId: string;
   onSelectLesson: (id: string) => void;
   soundEnabled: boolean;
@@ -49,6 +51,7 @@ const SPEED_MS: Record<ReadingSpeed, number> = {
 
 export const ReadingStage: React.FC<ReadingStageProps> = ({
   lessons,
+  vocabMap,
   activeLessonId,
   onSelectLesson,
   soundEnabled,
@@ -118,9 +121,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
     playbackTimersRef.current.push(timer);
   };
 
+  const getVocab = (id: string): VocabItem =>
+    vocabMap[id] || VOCABULARY_ITEMS[id] || { id, word: id, readingHint: id, category: 'ផ្សេងៗ' };
+
   const handleTapPicture = (row: ReadingRow) => {
     clearPlayback();
-    const vocab = VOCABULARY_ITEMS[row.pictureId];
+    const vocab = getVocab(row.pictureId);
     const tokenIdx = row.syllables.length;
 
     setActiveToken({ rowId: row.id, tokenIndex: tokenIdx });
@@ -146,7 +152,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
   const scheduleRowPlayback = (row: ReadingRow, startOffsetMs: number, isFinalInPage: boolean) => {
     const stepMs = SPEED_MS[speed];
-    const vocab = VOCABULARY_ITEMS[row.pictureId];
+    const vocab = getVocab(row.pictureId);
 
     row.syllables.forEach((syl, idx) => {
       const t = window.setTimeout(() => {
@@ -298,7 +304,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
           {/* 4 Interactive Reading Rows */}
           <div className="divide-y divide-stone-100 mt-2">
             {lesson.rows.map((row, rowIndex) => {
-              const vocab = VOCABULARY_ITEMS[row.pictureId];
+              const vocab = getVocab(row.pictureId);
               const isRowCompleted = completedRowIds.includes(row.id);
               const isWordVisible =
                 visibilityMode === 'shown' ||
@@ -361,6 +367,8 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                     >
                       <PictureIllustration
                         id={row.pictureId}
+                        imageUrl={vocab.imageDataUrl}
+                        alt={vocab.word}
                         className="w-20 h-20 sm:w-24 sm:h-24 transition-transform duration-200 group-hover:scale-105"
                       />
 

@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Play, Star } from 'lucide-react';
-import { DEFAULT_LESSONS } from './data/khmerLessons';
-import { AppMode, ReadingLesson } from './types/reading';
+import {
+  BUILT_IN_VOCABULARY,
+  DEFAULT_LESSONS,
+  VOCAB_LIST,
+} from './data/khmerLessons';
+import { AppMode, ReadingLesson, VocabCategory, VocabItem } from './types/reading';
 import { ReadingStage } from './components/ReadingStage';
 import { SyllableBlender } from './components/SyllableBlender';
 import { QuizGame } from './components/QuizGame';
@@ -11,6 +15,7 @@ const STORAGE_KEYS = {
   completedRows: 'aan_sabay_completed_rows_v1',
   customLessons: 'aan_sabay_custom_lessons_v1',
   totalStars: 'aan_sabay_total_stars_v1',
+  customVocab: 'aan_sabay_custom_vocab_v1',
 };
 
 const NAV_ITEMS: { id: AppMode; label: string }[] = [
@@ -19,6 +24,8 @@ const NAV_ITEMS: { id: AppMode; label: string }[] = [
   { id: 'quiz', label: 'ល្បែងរករូប' },
   { id: 'create', label: 'បង្កើតមេរៀន' },
 ];
+
+const BUILT_IN_ID_SET = new Set<string>(Object.keys(BUILT_IN_VOCABULARY));
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('read');
@@ -29,6 +36,15 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.customLessons);
       return saved ? (JSON.parse(saved) as ReadingLesson[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [customVocab, setCustomVocab] = useState<VocabItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.customVocab);
+      return saved ? (JSON.parse(saved) as VocabItem[]) : [];
     } catch {
       return [];
     }
@@ -52,6 +68,27 @@ export default function App() {
     }
   });
 
+  const { vocabMap, vocabList } = useMemo(() => {
+    const map: Record<string, VocabItem> = { ...BUILT_IN_VOCABULARY };
+    const extra: VocabItem[] = [];
+
+    customVocab.forEach((item) => {
+      if (BUILT_IN_ID_SET.has(item.id)) {
+        map[item.id] = { ...map[item.id], ...item };
+      } else {
+        map[item.id] = item;
+        extra.push(item);
+      }
+    });
+
+    // Place newly imported custom picture-words right at the top or alongside built-in ones
+    const orderedBuiltIns = VOCAB_LIST.map((base) => map[base.id]);
+    return {
+      vocabMap: map,
+      vocabList: [...extra, ...orderedBuiltIns],
+    };
+  }, [customVocab]);
+
   const allLessons = [...DEFAULT_LESSONS, ...customLessons];
   const [activeLessonId, setActiveLessonId] = useState<string>(DEFAULT_LESSONS[0].id);
 
@@ -62,6 +99,14 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [customLessons]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.customVocab, JSON.stringify(customVocab));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [customVocab]);
 
   useEffect(() => {
     try {
@@ -92,6 +137,52 @@ export default function App() {
     if (!targetLesson) return;
     const targetIds = new Set(targetLesson.rows.map((r) => r.id));
     setCompletedRowIds((prev) => prev.filter((id) => !targetIds.has(id)));
+  };
+
+  const handleImportVocabItems = (
+    items: {
+      word: string;
+      category: VocabCategory;
+      imageDataUrl: string;
+      replaceExistingId?: string;
+    }[]
+  ) => {
+    setCustomVocab((prev) => {
+      const next = [...prev];
+      items.forEach((item, idx) => {
+        const cleanWord = item.word.trim();
+        if (item.replaceExistingId) {
+          const existingIdx = next.findIndex((v) => v.id === item.replaceExistingId);
+          const base = vocabMap[item.replaceExistingId];
+          const updated: VocabItem = {
+            id: item.replaceExistingId,
+            word: cleanWord || base?.word || item.replaceExistingId,
+            readingHint: base?.readingHint || cleanWord,
+            category: base?.category || item.category,
+            imageDataUrl: item.imageDataUrl,
+          };
+          if (existingIdx >= 0) {
+            next[existingIdx] = updated;
+          } else {
+            next.push(updated);
+          }
+        } else {
+          const newId = `imported-${Date.now()}-${idx}`;
+          next.unshift({
+            id: newId,
+            word: cleanWord,
+            readingHint: cleanWord,
+            category: item.category,
+            imageDataUrl: item.imageDataUrl,
+          });
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleRemoveCustomVocab = (id: string) => {
+    setCustomVocab((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleCreateLesson = (newLesson: ReadingLesson) => {
@@ -176,6 +267,7 @@ export default function App() {
         {mode === 'read' && (
           <ReadingStage
             lessons={allLessons}
+            vocabMap={vocabMap}
             activeLessonId={activeLessonId}
             onSelectLesson={setActiveLessonId}
             soundEnabled={soundEnabled}
@@ -193,6 +285,8 @@ export default function App() {
         {mode === 'quiz' && (
           <QuizGame
             lessons={allLessons}
+            vocabList={vocabList}
+            vocabMap={vocabMap}
             soundEnabled={soundEnabled}
             totalStars={totalStars}
             onEarnStar={() => setTotalStars((s) => s + 1)}
@@ -202,6 +296,11 @@ export default function App() {
         {mode === 'create' && (
           <LessonBuilder
             soundEnabled={soundEnabled}
+            vocabList={vocabList}
+            vocabMap={vocabMap}
+            builtInIds={BUILT_IN_ID_SET}
+            onImportVocabItems={handleImportVocabItems}
+            onRemoveCustomVocab={handleRemoveCustomVocab}
             onCreateLesson={handleCreateLesson}
           />
         )}

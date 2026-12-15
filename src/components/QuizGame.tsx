@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, HelpCircle, RotateCcw, Star, Volume2 } from 'lucide-react';
 import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
-import { PictureId, ReadingLesson } from '../types/reading';
+import { PictureId, ReadingLesson, VocabItem } from '../types/reading';
 import {
   playGentleTryAgain,
   playSuccessFanfare,
@@ -12,6 +12,8 @@ import { PictureIllustration } from './PictureIllustration';
 
 interface QuizGameProps {
   lessons: ReadingLesson[];
+  vocabList: VocabItem[];
+  vocabMap: Record<string, VocabItem>;
   soundEnabled: boolean;
   totalStars: number;
   onEarnStar: () => void;
@@ -25,12 +27,14 @@ interface QuizQuestion {
   options: PictureId[];
 }
 
-function buildQuestions(lessons: ReadingLesson[]): QuizQuestion[] {
+function buildQuestions(lessons: ReadingLesson[], vocabList: VocabItem[]): QuizQuestion[] {
+  const pool = vocabList.length >= 4 ? vocabList : VOCAB_LIST;
   const allRows = lessons.flatMap((l) => l.rows);
   const shuffledRows = [...allRows].sort(() => Math.random() - 0.5);
 
   return shuffledRows.slice(0, Math.min(8, shuffledRows.length)).map((row) => {
-    const distractors = VOCAB_LIST.filter((v) => v.id !== row.pictureId)
+    const distractors = pool
+      .filter((v) => v.id !== row.pictureId)
       .sort(() => Math.random() - 0.5)
       .slice(0, 3)
       .map((v) => v.id);
@@ -46,12 +50,16 @@ function buildQuestions(lessons: ReadingLesson[]): QuizQuestion[] {
 
 export const QuizGame: React.FC<QuizGameProps> = ({
   lessons,
+  vocabList,
+  vocabMap,
   soundEnabled,
   totalStars,
   onEarnStar,
 }) => {
   const [quizType, setQuizType] = useState<QuizType>('find-picture');
-  const [questions, setQuestions] = useState<QuizQuestion[]>(() => buildQuestions(lessons));
+  const [questions, setQuestions] = useState<QuizQuestion[]>(() =>
+    buildQuestions(lessons, vocabList)
+  );
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<PictureId | null>(null);
   const [wrongAttempts, setWrongAttempts] = useState<PictureId[]>([]);
@@ -61,13 +69,16 @@ export const QuizGame: React.FC<QuizGameProps> = ({
 
   const currentQ = questions[currentIdx];
   const targetVocab = useMemo(
-    () => (currentQ ? VOCABULARY_ITEMS[currentQ.targetId] : VOCAB_LIST[0]),
-    [currentQ]
+    () =>
+      currentQ
+        ? vocabMap[currentQ.targetId] || VOCABULARY_ITEMS[currentQ.targetId] || vocabList[0]
+        : vocabList[0],
+    [currentQ, vocabMap, vocabList]
   );
 
   const handleRestart = (nextType?: QuizType) => {
     if (nextType) setQuizType(nextType);
-    setQuestions(buildQuestions(lessons));
+    setQuestions(buildQuestions(lessons, vocabList));
     setCurrentIdx(0);
     setSelectedId(null);
     setWrongAttempts([]);
@@ -242,7 +253,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   ))}
                 </div>
                 <div className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs">
-                  <PictureIllustration id={currentQ.targetId} className="w-24 h-24 sm:w-28 sm:h-28" />
+                  <PictureIllustration
+                    id={currentQ.targetId}
+                    imageUrl={targetVocab.imageDataUrl}
+                    alt={targetVocab.word}
+                    className="w-24 h-24 sm:w-28 sm:h-28"
+                  />
                 </div>
               </div>
             )}
@@ -251,7 +267,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           {/* 4 Options Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {currentQ.options.map((optId) => {
-              const vocab = VOCABULARY_ITEMS[optId];
+              const vocab = vocabMap[optId] || VOCABULARY_ITEMS[optId] || targetVocab;
               const isThisCorrect = isCorrect && optId === currentQ.targetId;
               const isThisWrong = wrongAttempts.includes(optId);
 
@@ -271,7 +287,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 >
                   {quizType === 'find-picture' ? (
                     <>
-                      <PictureIllustration id={optId} className="w-20 h-20 sm:w-24 sm:h-24" />
+                      <PictureIllustration
+                        id={optId}
+                        imageUrl={vocab.imageDataUrl}
+                        alt={vocab.word}
+                        className="w-20 h-20 sm:w-24 sm:h-24"
+                      />
                       {isThisCorrect && (
                         <span className="font-khmer-textbook text-xl font-bold text-emerald-700">
                           {vocab.word}

@@ -1,105 +1,172 @@
-import { ConsonantItem, PictureId, ReadingLesson, VocabItem, VowelItem } from '../types/reading';
+import {
+  BuiltInPictureId,
+  ConsonantItem,
+  PromptWordEntry,
+  ReadingLesson,
+  VocabItem,
+  VowelItem,
+} from '../types/reading';
 
-export const VOCABULARY_ITEMS: Record<PictureId, VocabItem> = {
+export const BUILT_IN_VOCABULARY: Record<BuiltInPictureId, VocabItem> = {
   bok_choy: {
     id: 'bok_choy',
     word: 'ស្ពៃ',
-    readingHint: 'spai',
+    readingHint: 'fresh green bok choy vegetable',
     category: 'បន្លែ',
   },
   shrimp: {
     id: 'shrimp',
     word: 'បង្គា',
-    readingHint: 'bong-kea',
+    readingHint: 'fresh orange cooked shrimp prawn',
     category: 'ម្ហូប',
   },
   noodles: {
     id: 'noodles',
     word: 'មី',
-    readingHint: 'mee',
+    readingHint: 'bowl of yellow egg noodles with chopsticks',
     category: 'អាហារ',
   },
   rice: {
     id: 'rice',
     word: 'បាយ',
-    readingHint: 'baay',
+    readingHint: 'bowl of steamed white jasmine rice',
     category: 'អាហារ',
   },
   mushrooms: {
     id: 'mushrooms',
     word: 'ផ្សិត',
-    readingHint: 'phset',
+    readingHint: 'three fresh brown shiitake mushrooms',
     category: 'បន្លែ',
   },
   pork: {
     id: 'pork',
     word: 'សាច់',
-    readingHint: 'sach',
+    readingHint: 'fresh sliced pork belly meat',
     category: 'ម្ហូប',
   },
   eggplant: {
     id: 'eggplant',
     word: 'ត្រប់',
-    readingHint: 'trop',
+    readingHint: 'shiny purple Asian eggplant with green stem',
     category: 'បន្លែ',
   },
   fish: {
     id: 'fish',
     word: 'ត្រី',
-    readingHint: 'trei',
+    readingHint: 'fresh whole silver river fish',
     category: 'ម្ហូប',
   },
   corn: {
     id: 'corn',
     word: 'ពោត',
-    readingHint: 'poot',
+    readingHint: 'fresh yellow sweet corn cob with green husks',
     category: 'បន្លែ',
   },
   papaya: {
     id: 'papaya',
     word: 'ល្ហុង',
-    readingHint: 'lhong',
+    readingHint: 'ripe papaya cut in half showing orange flesh and black seeds',
     category: 'ផ្លែឈើ',
   },
   crab: {
     id: 'crab',
     word: 'ក្ដាម',
-    readingHint: 'kdaam',
+    readingHint: 'red cooked sea crab',
     category: 'ម្ហូប',
   },
   banana: {
     id: 'banana',
     word: 'ចេក',
-    readingHint: 'chek',
+    readingHint: 'bunch of ripe yellow bananas',
     category: 'ផ្លែឈើ',
   },
   apple: {
     id: 'apple',
     word: 'ប៉ោម',
-    readingHint: 'paom',
+    readingHint: 'fresh red apple with green leaf',
     category: 'ផ្លែឈើ',
   },
   milk: {
     id: 'milk',
     word: 'ទឹកដោះគោ',
-    readingHint: 'teuk-doh-ko',
+    readingHint: 'glass bottle or carton of fresh white milk',
     category: 'អាហារ',
   },
   bread: {
     id: 'bread',
     word: 'នំប៉័ង',
-    readingHint: 'nom-pang',
+    readingHint: 'golden baked bread loaf',
     category: 'អាហារ',
   },
   egg: {
     id: 'egg',
     word: 'ពង',
-    readingHint: 'pong',
+    readingHint: 'fresh farm egg',
     category: 'ម្ហូប',
   },
 };
 
-export const VOCAB_LIST: VocabItem[] = Object.values(VOCABULARY_ITEMS);
+export const VOCABULARY_ITEMS: Record<string, VocabItem> = BUILT_IN_VOCABULARY;
+export const VOCAB_LIST: VocabItem[] = Object.values(BUILT_IN_VOCABULARY);
+
+export interface PromptPack {
+  id: string;
+  label: string;
+  entries: PromptWordEntry[];
+}
+
+export const PROMPT_PRESET_PACKS: PromptPack[] = [
+  {
+    id: 'built_in_16',
+    label: 'ពាក្យមេរៀនទាំង ១៦',
+    entries: VOCAB_LIST.map((item) => ({
+      word: item.word,
+      englishHint: item.readingHint,
+    })),
+  },
+  {
+    id: 'animals',
+    label: 'សត្វ (៨ មុខ)',
+    entries: [
+      { word: 'ឆ្កែ', englishHint: 'friendly golden puppy dog sitting' },
+      { word: 'ឆ្មា', englishHint: 'cute fluffy orange tabby kitten sitting' },
+      { word: 'ទា', englishHint: 'cute white farm duck' },
+      { word: 'មាន់', englishHint: 'colorful farm rooster chicken' },
+      { word: 'គោ', englishHint: 'gentle brown and white cow' },
+      { word: 'ដំរី', englishHint: 'cute baby Asian elephant' },
+      { word: 'ទន្សាយ', englishHint: 'fluffy white rabbit with pink ears' },
+      { word: 'អណ្ដើក', englishHint: 'friendly green land turtle' },
+    ],
+  },
+  {
+    id: 'fruits_veg',
+    label: 'ផ្លែឈើ & បន្លែ (៨ មុខ)',
+    entries: [
+      { word: 'ស្វាយ', englishHint: 'ripe golden yellow mango fruit with green leaf' },
+      { word: 'ឪឡឹក', englishHint: 'fresh sliced red watermelon wedge' },
+      { word: 'ម្នាស់', englishHint: 'whole fresh golden pineapple' },
+      { word: 'ក្រូច', englishHint: 'fresh ripe orange fruit with leaf' },
+      { word: 'ការ៉ុត', englishHint: 'fresh orange carrot with green top' },
+      { word: 'ប៉េងប៉ោះ', englishHint: 'fresh ripe red tomato' },
+      { word: 'ល្ពៅ', englishHint: 'whole orange pumpkin' },
+      { word: 'ត្រសក់', englishHint: 'fresh green cucumber' },
+    ],
+  },
+  {
+    id: 'everyday',
+    label: 'សម្ភារៈ & យានយន្ត (៨ មុខ)',
+    entries: [
+      { word: 'សៀវភៅ', englishHint: 'colorful open children picture book' },
+      { word: 'ខ្មៅដៃ', englishHint: 'sharp yellow wooden pencil' },
+      { word: 'កាបូប', englishHint: 'bright blue kids school backpack' },
+      { word: 'បាល់', englishHint: 'classic black and white soccer ball' },
+      { word: 'ឡាន', englishHint: 'bright red compact car side view' },
+      { word: 'កង់', englishHint: 'kids red bicycle side view' },
+      { word: 'ផ្ទះ', englishHint: 'cozy small wooden house with red roof' },
+      { word: 'ឆ័ត្រ', englishHint: 'open colorful rainbow umbrella' },
+    ],
+  },
+];
 
 export const DEFAULT_LESSONS: ReadingLesson[] = [
   {

@@ -1,15 +1,34 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ImageOff } from 'lucide-react';
 import { PictureId } from '../types/reading';
 
 interface PictureIllustrationProps {
   id: PictureId;
+  imageUrl?: string;
+  alt?: string;
   className?: string;
 }
 
 export const PictureIllustration: React.FC<PictureIllustrationProps> = ({
   id,
+  imageUrl,
+  alt,
   className = 'w-20 h-20',
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (imageUrl && !imgFailed) {
+    return (
+      <img
+        src={imageUrl}
+        alt={alt || id}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`${className} object-contain rounded-xl bg-white select-none`}
+      />
+    );
+  }
+
   switch (id) {
     case 'bok_choy':
       return (
@@ -83,15 +102,12 @@ export const PictureIllustration: React.FC<PictureIllustrationProps> = ({
       return (
         <svg viewBox="0 0 120 120" className={className} aria-label="ផ្សិត">
           <g stroke="#451A03" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            {/* Back mushroom */}
             <rect x="66" y="42" width="14" height="30" rx="6" fill="#FDE68A" />
             <path d="M51 44 C51 24 95 24 95 44 C95 50 51 50 51 44 Z" fill="#B45309" />
             <ellipse cx="73" cy="35" rx="8" ry="4" fill="#D97706" stroke="none" />
-            {/* Left mushroom */}
             <rect x="33" y="54" width="15" height="32" rx="6" fill="#FEF3C7" />
             <path d="M16 56 C16 34 64 34 64 56 C64 62 16 62 16 56 Z" fill="#92400E" />
             <ellipse cx="40" cy="46" rx="9" ry="4" fill="#D97706" stroke="none" />
-            {/* Front right mushroom */}
             <rect x="70" y="72" width="14" height="26" rx="6" fill="#FEF3C7" />
             <path d="M56 74 C56 54 98 54 98 74 C98 80 56 80 56 74 Z" fill="#A16207" />
             <ellipse cx="77" cy="65" rx="8" ry="3.5" fill="#F59E0B" stroke="none" />
@@ -103,12 +119,10 @@ export const PictureIllustration: React.FC<PictureIllustrationProps> = ({
       return (
         <svg viewBox="0 0 120 120" className={className} aria-label="សាច់">
           <g stroke="#7F1D1D" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            {/* Back slice */}
             <path d="M22 46 L84 30 L102 46 L38 64 Z" fill="#EF4444" />
             <path d="M22 46 L38 64 L38 74 L22 56 Z" fill="#FDE68A" />
             <path d="M38 64 L102 46 L102 56 L38 74 Z" fill="#FCA5A5" />
             <path d="M33 52 L92 36" stroke="#FEF2F2" strokeWidth="4" />
-            {/* Front slice */}
             <path d="M18 68 L80 52 L98 70 L36 86 Z" fill="#DC2626" />
             <path d="M18 68 L36 86 L36 96 L18 78 Z" fill="#FDE68A" />
             <path d="M36 86 L98 70 L98 80 L36 96 Z" fill="#FECACA" />
@@ -247,6 +261,15 @@ export const PictureIllustration: React.FC<PictureIllustrationProps> = ({
             <path d="M44 46 C40 54 39 64 40 72" fill="none" stroke="#FFFFFF" strokeWidth="4" />
           </g>
         </svg>
+      );
+
+    default:
+      return (
+        <div
+          className={`${className} rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-400`}
+        >
+          <ImageOff className="w-6 h-6" />
+        </div>
       );
   }
 };

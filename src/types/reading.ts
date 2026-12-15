@@ -1,6 +1,6 @@
 export type AppMode = 'read' | 'blend' | 'quiz' | 'create';
 
-export type PictureId =
+export type BuiltInPictureId =
   | 'bok_choy'
   | 'shrimp'
   | 'noodles'
@@ -18,11 +18,16 @@ export type PictureId =
   | 'bread'
   | 'egg';
 
+export type PictureId = string;
+
+export type VocabCategory = 'បន្លែ' | 'ម្ហូប' | 'ផ្លែឈើ' | 'អាហារ' | 'សត្វ' | 'វត្ថុ' | 'ផ្សេងៗ';
+
 export interface VocabItem {
   id: PictureId;
   word: string;
   readingHint: string;
-  category: 'បន្លែ' | 'ម្ហូប' | 'ផ្លែឈើ' | 'អាហារ';
+  category: VocabCategory;
+  imageDataUrl?: string;
 }
 
 export interface ReadingRow {
@@ -54,3 +59,10 @@ export interface VowelItem {
 
 export type WordVisibilityMode = 'covered' | 'peek' | 'shown';
 export type ReadingSpeed = 'slow' | 'normal' | 'fast';
+
+export type PromptStyleId = 'realistic_photo' | 'realistic_3d' | 'storybook_art';
+
+export interface PromptWordEntry {
+  word: string;
+  englishHint: string;
+}

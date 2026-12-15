@@ -26,9 +26,9 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Interactive Blender & 2-Column Textbook Chart (8 cols) */}
-      <section className="lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-8 shadow-sm">
+    <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
+      {/* Left Interactive Blender & 2-Column Textbook Chart */}
+      <section className="md:col-span-7 lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-5 sm:p-7 space-y-8 shadow-sm">
         {/* Live Interactive Blending Equation */}
         <div className="border-b border-stone-100 pb-7">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -143,8 +143,8 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
         </div>
       </section>
 
-      {/* Right Consonant & Vowel Selection Deck (4 cols) */}
-      <aside className="lg:col-span-4 space-y-5">
+      {/* Right Consonant & Vowel Selection Deck */}
+      <aside className="md:col-span-5 lg:col-span-4 space-y-5">
         {/* Consonant Picker */}
         <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-3">
           <h2 className="text-sm font-bold text-stone-900">ជ្រើសរើសព្យញ្ជនៈ</h2>

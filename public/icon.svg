@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F43F8E" />
+      <stop offset="100%" stop-color="#BE125D" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+
+  <!-- Open Storybook Pages -->
+  <path
+    d="M84 148 C84 134 96 124 112 126 C168 132 222 146 256 172 C290 146 344 132 400 126 C416 124 428 134 428 148 L428 364 C428 378 416 388 400 386 C346 380 292 394 256 416 C220 394 166 380 112 386 C96 388 84 378 84 364 Z"
+    fill="#FFFFFF"
+  />
+  <!-- Book Center Spine Shadow -->
+  <path
+    d="M256 172 L256 416"
+    stroke="#FBCFE8"
+    stroke-width="8"
+    stroke-linecap="round"
+  />
+
+  <!-- Left Page: Stylized Khmer Reading Syllables / Lines -->
+  <rect x="118" y="182" width="102" height="26" rx="13" fill="#1D4ED8" />
+  <rect x="118" y="232" width="84" height="22" rx="11" fill="#7E22CE" />
+  <rect x="118" y="278" width="96" height="22" rx="11" fill="#CBD5E1" />
+  <rect x="118" y="324" width="68" height="22" rx="11" fill="#CBD5E1" />
+
+  <!-- Right Page: Picture Card Slot (Green Leaf Picture + Frame) -->
+  <rect x="284" y="176" width="112" height="120" rx="22" fill="#FEF3C7" stroke="#F59E0B" stroke-width="6" />
+  <path
+    d="M340 274 C324 260 314 238 318 214 C320 202 330 194 340 194 C350 194 360 202 362 214 C366 238 356 260 340 274 Z"
+    fill="#22C55E"
+    stroke="#15803D"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+  <path d="M340 204 L340 282" stroke="#DCFCE7" stroke-width="5" stroke-linecap="round" />
+  <rect x="298" y="324" width="84" height="22" rx="11" fill="#E11D74" />
+
+  <!-- Top Celebration Star Badge -->
+  <path
+    d="M256 66 L271 98 L306 103 L281 127 L287 162 L256 145 L225 162 L231 127 L206 103 L241 98 Z"
+    fill="#FACC15"
+    stroke="#FFFFFF"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+</svg>

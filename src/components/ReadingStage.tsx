@@ -210,9 +210,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Lesson Selector Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
-        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="ជ្រើសរើសមេរៀន">
+      {/* Lesson Selector Strip: single-row swipe on mobile, clean wrap on tablet/desktop */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-stone-200 pb-4">
+        <div
+          className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0 md:flex-wrap"
+          role="tablist"
+          aria-label="ជ្រើសរើសមេរៀន"
+        >
           {lessons.map((item) => {
             const isActive = item.id === lesson.id;
             const doneRows = item.rows.filter((r) => completedRowIds.includes(r.id)).length;
@@ -222,7 +226,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onSelectLesson(item.id)}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-600 ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-600 ${
                   isActive
                     ? 'bg-pink-600 text-white shadow-sm'
                     : 'bg-white text-stone-700 border border-stone-200 hover:border-pink-300 hover:text-pink-700'
@@ -242,12 +246,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-stone-500 font-medium">
-          <span>{lesson.subtitle}</span>
+        <div className="flex items-center justify-between md:justify-end gap-3 text-xs text-stone-500 font-medium shrink-0">
+          <span className="truncate">{lesson.subtitle}</span>
           {lesson.isCustom && onDeleteCustomLesson && (
             <button
+              type="button"
               onClick={() => onDeleteCustomLesson(lesson.id)}
-              className="text-rose-600 hover:text-rose-700 underline whitespace-nowrap shrink-0"
+              className="text-rose-600 hover:text-rose-700 underline whitespace-nowrap shrink-0 min-h-[36px] px-1"
             >
               លុបមេរៀននេះ
             </button>
@@ -255,12 +260,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
         </div>
       </div>
 
-      {/* Two-Zone Educational Sandbox Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left/Main Interactive Reading Sheet (8 cols) */}
+      {/* Two-Zone Educational Sandbox Layout: 2-col starting at Tablet (md:) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
+        {/* Left/Main Interactive Reading Sheet */}
         <section
           aria-label="ទំព័រអានរូបភាព"
-          className="lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 lg:p-10 shadow-sm"
+          className="md:col-span-7 lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-4 sm:p-6 lg:p-10 shadow-sm"
         >
           {/* Textbook Sheet Header */}
           <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-stone-100">
@@ -316,45 +321,59 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               return (
                 <div
                   key={row.id}
-                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5"
                 >
-                  {/* Syllables + Covered Picture */}
-                  <div className="flex flex-wrap items-center gap-3 sm:gap-5">
-                    <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none">
-                      {rowIndex + 1}.
-                    </span>
+                  {/* Top on Mobile / Left on Tablet+: Row Number + Syllables + Mobile Play */}
+                  <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto">
+                    <div className="flex items-center gap-1.5 sm:gap-3">
+                      <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none">
+                        {rowIndex + 1}.
+                      </span>
 
-                    <div className="flex items-center gap-2 sm:gap-3">
-                      {row.syllables.map((syl, sylIndex) => {
-                        const isHighlighted =
-                          activeToken?.rowId === row.id &&
-                          activeToken?.tokenIndex === sylIndex;
+                      <div className="flex items-center gap-1.5 sm:gap-3">
+                        {row.syllables.map((syl, sylIndex) => {
+                          const isHighlighted =
+                            activeToken?.rowId === row.id &&
+                            activeToken?.tokenIndex === sylIndex;
 
-                        return (
-                          <button
-                            key={`${row.id}-syl-${sylIndex}`}
-                            type="button"
-                            onClick={() => handleTapSyllable(row.id, syl, sylIndex)}
-                            className={`font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-3 py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
-                              isHighlighted
-                                ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
-                                : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
-                            }`}
-                            aria-label={`អានព្យាង្គ ${syl}`}
-                          >
-                            {syl}
-                          </button>
-                        );
-                      })}
+                          return (
+                            <button
+                              key={`${row.id}-syl-${sylIndex}`}
+                              type="button"
+                              onClick={() => handleTapSyllable(row.id, syl, sylIndex)}
+                              className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                                isHighlighted
+                                  ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                  : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
+                              }`}
+                              aria-label={`អានព្យាង្គ ${syl}`}
+                            >
+                              {syl}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    {/* Picture Replacing the Covered Word */}
+                    {/* Compact Mobile Row Play Button */}
+                    <button
+                      type="button"
+                      onClick={() => handlePlayRow(row)}
+                      className="sm:hidden min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 flex items-center gap-1 shrink-0"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                      <span>អាន</span>
+                    </button>
+                  </div>
+
+                  {/* Picture Card + Desktop/Tablet Play Action */}
+                  <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => handleTapPicture(row)}
-                      className={`relative group flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                      className={`relative group flex-1 sm:flex-initial flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-3 sm:py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                         isPictureActive
-                          ? 'bg-amber-100 border-amber-400 scale-105 shadow-md animate-gentle-pop'
+                          ? 'bg-amber-100 border-amber-400 scale-[1.02] shadow-md animate-gentle-pop'
                           : isRowCompleted
                           ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
                           : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
@@ -369,7 +388,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                         id={row.pictureId}
                         imageUrl={vocab.imageDataUrl}
                         alt={vocab.word}
-                        className="w-20 h-20 sm:w-24 sm:h-24 transition-transform duration-200 group-hover:scale-105"
+                        className="w-24 h-24 sm:w-20 sm:h-20 lg:w-24 lg:h-24 transition-transform duration-200 group-hover:scale-105"
                       />
 
                       {isWordVisible ? (
@@ -382,27 +401,26 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                         </span>
                       )}
                     </button>
-                  </div>
 
-                  {/* Row Action & Completion */}
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    {isRowCompleted && (
-                      <span
-                        className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
-                        title="បានអានរួច"
+                    <div className="hidden sm:flex items-center gap-3">
+                      {isRowCompleted && (
+                        <span
+                          className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
+                          title="បានអានរួច"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span className="hidden lg:inline">រួចរាល់</span>
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handlePlayRow(row)}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>រួចរាល់</span>
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handlePlayRow(row)}
-                      className="px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                      <span>អានជួរនេះ</span>
-                    </button>
+                        <Volume2 className="w-4 h-4" />
+                        <span>អានជួរនេះ</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -410,8 +428,8 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
           </div>
         </section>
 
-        {/* Right Control & Concept Deck (4 cols) */}
-        <aside className="lg:col-span-4 space-y-5">
+        {/* Right Control & Concept Deck */}
+        <aside className="md:col-span-5 lg:col-span-4 space-y-5">
           {/* Progress Card */}
           <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">

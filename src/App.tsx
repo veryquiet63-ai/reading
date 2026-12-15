@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Cloud, LogIn, LogOut, Star } from 'lucide-react';
+import {
+  BookOpen,
+  Cloud,
+  Gamepad2,
+  Layers,
+  LogIn,
+  LogOut,
+  PlusCircle,
+  Star,
+} from 'lucide-react';
 import {
   BUILT_IN_VOCABULARY,
   DEFAULT_LESSONS,
@@ -11,6 +20,8 @@ import { ReadingStage } from './components/ReadingStage';
 import { SyllableBlender } from './components/SyllableBlender';
 import { QuizGame } from './components/QuizGame';
 import { LessonBuilder } from './components/LessonBuilder';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './firebase';
 import {
   deleteCustomLessonDoc,
@@ -29,11 +40,16 @@ const STORAGE_KEYS = {
   hiddenVocabIds: 'aan_sabay_hidden_vocab_v1',
 };
 
-const NAV_ITEMS: { id: AppMode; label: string }[] = [
-  { id: 'read', label: 'អានរូបភាព' },
-  { id: 'blend', label: 'ផ្គុំអក្សរ' },
-  { id: 'quiz', label: 'ល្បែងរករូប' },
-  { id: 'create', label: 'បង្កើតមេរៀន' },
+const NAV_ITEMS: {
+  id: AppMode;
+  label: string;
+  mobileLabel: string;
+  icon: typeof BookOpen;
+}[] = [
+  { id: 'read', label: 'អានរូបភាព', mobileLabel: 'អានរូប', icon: BookOpen },
+  { id: 'blend', label: 'ផ្គុំអក្សរ', mobileLabel: 'ផ្គុំអក្សរ', icon: Layers },
+  { id: 'quiz', label: 'ល្បែងរករូប', mobileLabel: 'ល្បែង', icon: Gamepad2 },
+  { id: 'create', label: 'បង្កើតមេរៀន', mobileLabel: 'បង្កើត', icon: PlusCircle },
 ];
 
 const BUILT_IN_ID_SET = new Set<string>(Object.keys(BUILT_IN_VOCABULARY));
@@ -95,7 +111,6 @@ export default function App() {
     }
   });
 
-  // Keep latest state ref for initial cloud merge on login
   const latestLocalRef = useRef({
     completedRowIds,
     hiddenVocabIds,
@@ -147,7 +162,6 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Debounced cloud sync for user progress (completedRowIds, hiddenVocabIds, totalStars)
   useEffect(() => {
     if (!authReady || !user || !isCloudLoaded) return;
     const signature = JSON.stringify({
@@ -198,7 +212,6 @@ export default function App() {
   const allLessons = [...DEFAULT_LESSONS, ...customLessons];
   const [activeLessonId, setActiveLessonId] = useState<string>(DEFAULT_LESSONS[0].id);
 
-  // Persist local cache
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.customLessons, JSON.stringify(customLessons));
@@ -424,25 +437,32 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-stone-900">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      {/* Top Bar: Compact 2-slot on Mobile (nav moved to thumb bottom bar), 3-zone on Tablet/Desktop */}
+      <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 md:sticky md:top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 md:py-3.5 flex items-center justify-between gap-4 md:gap-8">
+          {/* Zone 1: Logo + Brand Wordmark */}
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setMode('read');
             }}
-            className="font-khmer-textbook text-xl sm:text-2xl font-bold text-[#E11D74] tracking-tight whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
           >
-            អានសប្បាយ
+            <img
+              src={`${import.meta.env.BASE_URL}icon.svg`}
+              alt=""
+              className="w-8 h-8 rounded-lg shadow-xs shrink-0"
+            />
+            <span className="font-khmer-textbook text-xl sm:text-2xl font-bold text-[#E11D74] tracking-tight">
+              អានសប្បាយ
+            </span>
           </a>
 
-          {/* Zone 2: Clean Single-line Nav Links */}
+          {/* Zone 2: Tablet & Desktop Single-line Nav Links */}
           <nav
             aria-label="ម៉ឺនុយចម្បង"
-            className="flex items-center gap-4 sm:gap-7 overflow-x-auto"
+            className="hidden md:flex items-center gap-6 lg:gap-8"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = mode === item.id;
@@ -451,7 +471,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setMode(item.id)}
-                  className={`text-xs sm:text-sm font-semibold py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                  className={`text-sm font-semibold py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                     isActive
                       ? 'border-pink-600 text-stone-950'
                       : 'border-transparent text-stone-600 hover:text-stone-950 hover:border-stone-300'
@@ -473,7 +493,7 @@ export default function App() {
                 disabled={authBusy}
                 onClick={handleSignOut}
                 title={`គណនី៖ ${user.email || user.displayName || 'Google'} — ចុចដើម្បីចាកចេញ`}
-                className="px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 {user.photoURL ? (
                   <img
@@ -485,8 +505,8 @@ export default function App() {
                 ) : (
                   <Cloud className="w-4 h-4 text-emerald-600" />
                 )}
-                <span className="max-w-[110px] truncate">
-                  {user.displayName || user.email || 'គណនី Google'}
+                <span className="max-w-[90px] sm:max-w-[120px] truncate">
+                  {user.displayName || user.email || 'គណនី'}
                 </span>
                 <LogOut className="w-3.5 h-3.5 text-stone-400" />
               </button>
@@ -495,10 +515,13 @@ export default function App() {
                 type="button"
                 disabled={authBusy}
                 onClick={handleGoogleSignIn}
-                className="px-4 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+                className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{authBusy ? 'កំពុងចូល...' : 'ចូលគណនី Google'}</span>
+                <span className="sm:hidden">{authBusy ? 'កំពុងចូល...' : 'ចូល Google'}</span>
+                <span className="hidden sm:inline">
+                  {authBusy ? 'កំពុងចូល...' : 'ចូលគណនី Google'}
+                </span>
               </button>
             )}
           </div>
@@ -506,7 +529,10 @@ export default function App() {
       </header>
 
       {/* Main Learning Canvas */}
-      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+      <main
+        id="top"
+        className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 md:py-8 space-y-5"
+      >
         {authMessage && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3">
             <span>{authMessage}</span>
@@ -566,26 +592,60 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-stone-200 bg-white mt-auto">
+      {/* Footer with App Install Shortcut Button */}
+      <footer className="border-t border-stone-200 bg-white mt-auto pb-20 md:pb-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
           <div className="flex flex-wrap items-center gap-2">
             <span>អានសប្បាយ · កម្មវិធីរៀនអានភាសាខ្មែរតាមរូបភាពតំណាង</span>
             <span aria-hidden="true">·</span>
             {user ? (
               <span className="text-emerald-700 font-medium">
-                បានភ្ជាប់គណនី Google ({user.email}) ដើម្បីរក្សាទុកទិន្នន័យ
+                បានភ្ជាប់គណនី Google ({user.email})
               </span>
             ) : (
               <span>ចូលគណនី Google ដើម្បីរក្សាទុកទិន្នន័យឆ្លងឧបករណ៍</span>
             )}
           </div>
-          <div className="flex items-center gap-2 font-semibold text-stone-700 tabular-nums">
-            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-            <span>ផ្កាយលើកទឹកចិត្ត៖ {totalStars}</span>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <PWAInstallButton />
+            <div className="flex items-center gap-1.5 font-semibold text-stone-700 tabular-nums">
+              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+              <span>ផ្កាយ៖ {totalStars}</span>
+            </div>
           </div>
         </div>
       </footer>
+
+      {/* Mobile Fixed Bottom Thumb Navigation Bar */}
+      <nav
+        aria-label="ម៉ឺនុយទូរស័ព្ទ"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 px-1 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-4 h-16 items-center">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = mode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setMode(item.id)}
+                className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                  isActive ? 'text-pink-600' : 'text-stone-500 hover:text-stone-900'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
+                <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
+                  {item.mobileLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <OfflineIndicator />
     </div>
   );
 }

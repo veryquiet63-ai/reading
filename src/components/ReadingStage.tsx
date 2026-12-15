@@ -1,0 +1,571 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Star,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { VOCABULARY_ITEMS } from '../data/khmerLessons';
+import {
+  ReadingLesson,
+  ReadingRow,
+  ReadingSpeed,
+  WordVisibilityMode,
+} from '../types/reading';
+import {
+  playRevealChime,
+  playSuccessFanfare,
+  playSyllableChime,
+  speakKhmerText,
+  stopSpeaking,
+} from '../utils/audio';
+import { PictureIllustration } from './PictureIllustration';
+
+interface ReadingStageProps {
+  lessons: ReadingLesson[];
+  activeLessonId: string;
+  onSelectLesson: (id: string) => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  completedRowIds: string[];
+  onMarkRowCompleted: (rowId: string) => void;
+  onResetLessonProgress: (lessonId: string) => void;
+  autoPlaySignal: number;
+  onDeleteCustomLesson?: (lessonId: string) => void;
+}
+
+const SPEED_MS: Record<ReadingSpeed, number> = {
+  slow: 820,
+  normal: 560,
+  fast: 380,
+};
+
+export const ReadingStage: React.FC<ReadingStageProps> = ({
+  lessons,
+  activeLessonId,
+  onSelectLesson,
+  soundEnabled,
+  onToggleSound,
+  completedRowIds,
+  onMarkRowCompleted,
+  onResetLessonProgress,
+  autoPlaySignal,
+  onDeleteCustomLesson,
+}) => {
+  const lesson = lessons.find((l) => l.id === activeLessonId) || lessons[0];
+
+  const [visibilityMode, setVisibilityMode] = useState<WordVisibilityMode>('peek');
+  const [speed, setSpeed] = useState<ReadingSpeed>('normal');
+  const [revealedRows, setRevealedRows] = useState<Record<string, boolean>>({});
+  const [activeToken, setActiveToken] = useState<{
+    rowId: string;
+    tokenIndex: number; // 0..syllables.length (last index = picture)
+  } | null>(null);
+  const [isAutoPlaying, setIsAutoPlaying] = useState(false);
+  const [showSampleSheet, setShowSampleSheet] = useState(false);
+
+  const playbackTimersRef = useRef<number[]>([]);
+
+  const clearPlayback = () => {
+    playbackTimersRef.current.forEach((t) => window.clearTimeout(t));
+    playbackTimersRef.current = [];
+    setActiveToken(null);
+    setIsAutoPlaying(false);
+    stopSpeaking();
+  };
+
+  useEffect(() => {
+    clearPlayback();
+    setRevealedRows({});
+    setShowSampleSheet(false);
+  }, [activeLessonId]);
+
+  useEffect(() => {
+    return () => {
+      clearPlayback();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (autoPlaySignal > 0) {
+      if (isAutoPlaying) {
+        clearPlayback();
+      } else {
+        handlePlayAllRows();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPlaySignal]);
+
+  const handleTapSyllable = (rowId: string, syllable: string, idx: number) => {
+    clearPlayback();
+    setActiveToken({ rowId, tokenIndex: idx });
+    playSyllableChime(idx, soundEnabled);
+    speakKhmerText(syllable, soundEnabled);
+
+    const timer = window.setTimeout(() => {
+      setActiveToken((prev) =>
+        prev?.rowId === rowId && prev?.tokenIndex === idx ? null : prev
+      );
+    }, 500);
+    playbackTimersRef.current.push(timer);
+  };
+
+  const handleTapPicture = (row: ReadingRow) => {
+    clearPlayback();
+    const vocab = VOCABULARY_ITEMS[row.pictureId];
+    const tokenIdx = row.syllables.length;
+
+    setActiveToken({ rowId: row.id, tokenIndex: tokenIdx });
+
+    if (visibilityMode === 'peek') {
+      setRevealedRows((prev) => ({
+        ...prev,
+        [row.id]: !prev[row.id],
+      }));
+    }
+
+    playRevealChime(soundEnabled);
+    speakKhmerText(vocab.word, soundEnabled);
+    onMarkRowCompleted(row.id);
+
+    const timer = window.setTimeout(() => {
+      setActiveToken((prev) =>
+        prev?.rowId === row.id && prev?.tokenIndex === tokenIdx ? null : prev
+      );
+    }, 650);
+    playbackTimersRef.current.push(timer);
+  };
+
+  const scheduleRowPlayback = (row: ReadingRow, startOffsetMs: number, isFinalInPage: boolean) => {
+    const stepMs = SPEED_MS[speed];
+    const vocab = VOCABULARY_ITEMS[row.pictureId];
+
+    row.syllables.forEach((syl, idx) => {
+      const t = window.setTimeout(() => {
+        setActiveToken({ rowId: row.id, tokenIndex: idx });
+        playSyllableChime(idx, soundEnabled);
+        speakKhmerText(syl, soundEnabled, speed === 'slow' ? 0.72 : 0.9);
+      }, startOffsetMs + idx * stepMs);
+      playbackTimersRef.current.push(t);
+    });
+
+    const pictureTime = startOffsetMs + row.syllables.length * stepMs;
+    const tPic = window.setTimeout(() => {
+      setActiveToken({ rowId: row.id, tokenIndex: row.syllables.length });
+      if (visibilityMode === 'peek') {
+        setRevealedRows((prev) => ({ ...prev, [row.id]: true }));
+      }
+      playRevealChime(soundEnabled);
+      speakKhmerText(vocab.word, soundEnabled, speed === 'slow' ? 0.75 : 0.9);
+      onMarkRowCompleted(row.id);
+    }, pictureTime);
+    playbackTimersRef.current.push(tPic);
+
+    if (isFinalInPage) {
+      const tEnd = window.setTimeout(() => {
+        setActiveToken(null);
+        setIsAutoPlaying(false);
+        playSuccessFanfare(soundEnabled);
+      }, pictureTime + stepMs + 220);
+      playbackTimersRef.current.push(tEnd);
+    }
+
+    return (row.syllables.length + 1) * stepMs + 350;
+  };
+
+  const handlePlayRow = (row: ReadingRow) => {
+    clearPlayback();
+    setIsAutoPlaying(true);
+    scheduleRowPlayback(row, 0, true);
+  };
+
+  const handlePlayAllRows = () => {
+    clearPlayback();
+    setIsAutoPlaying(true);
+    let offset = 60;
+    lesson.rows.forEach((row, idx) => {
+      const isLast = idx === lesson.rows.length - 1;
+      const duration = scheduleRowPlayback(row, offset, isLast);
+      offset += duration;
+    });
+  };
+
+  const completedCount = lesson.rows.filter((r) => completedRowIds.includes(r.id)).length;
+  const totalCount = lesson.rows.length;
+  const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Lesson Selector Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="ជ្រើសរើសមេរៀន">
+          {lessons.map((item) => {
+            const isActive = item.id === lesson.id;
+            const doneRows = item.rows.filter((r) => completedRowIds.includes(r.id)).length;
+            return (
+              <button
+                key={item.id}
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onSelectLesson(item.id)}
+                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-600 ${
+                  isActive
+                    ? 'bg-pink-600 text-white shadow-sm'
+                    : 'bg-white text-stone-700 border border-stone-200 hover:border-pink-300 hover:text-pink-700'
+                }`}
+              >
+                <span className="font-khmer-textbook text-base">{item.title}</span>
+                {doneRows === item.rows.length && item.rows.length > 0 && (
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      isActive ? 'fill-amber-300 text-amber-300' : 'fill-amber-400 text-amber-400'
+                    }`}
+                    aria-label="បានអានចប់"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-stone-500 font-medium">
+          <span>{lesson.subtitle}</span>
+          {lesson.isCustom && onDeleteCustomLesson && (
+            <button
+              onClick={() => onDeleteCustomLesson(lesson.id)}
+              className="text-rose-600 hover:text-rose-700 underline whitespace-nowrap shrink-0"
+            >
+              លុបមេរៀននេះ
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Two-Zone Educational Sandbox Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left/Main Interactive Reading Sheet (8 cols) */}
+        <section
+          aria-label="ទំព័រអានរូបភាព"
+          className="lg:col-span-8 bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 lg:p-10 shadow-sm"
+        >
+          {/* Textbook Sheet Header */}
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-stone-100">
+            <button
+              type="button"
+              onClick={() => {
+                playSyllableChime(0, soundEnabled);
+                speakKhmerText(lesson.title, soundEnabled);
+              }}
+              className="group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2 py-1 -mx-2 transition-transform active:scale-95"
+              title="ចុចដើម្បីស្ដាប់ចំណងជើង"
+            >
+              <h1 className="font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#E11D74] tracking-wide group-hover:scale-[1.02] transition-transform">
+                {lesson.title}
+              </h1>
+            </button>
+
+            <div className="flex items-center gap-2">
+              {isAutoPlaying ? (
+                <button
+                  type="button"
+                  onClick={clearPlayback}
+                  className="px-4 py-2 rounded-xl bg-stone-900 text-white text-sm font-semibold flex items-center gap-2 hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-4 h-4 fill-current" />
+                  <span>ឈប់អាន</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePlayAllRows}
+                  className="px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-sm font-semibold flex items-center gap-2 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>អានទាំងអស់</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 4 Interactive Reading Rows */}
+          <div className="divide-y divide-stone-100 mt-2">
+            {lesson.rows.map((row, rowIndex) => {
+              const vocab = VOCABULARY_ITEMS[row.pictureId];
+              const isRowCompleted = completedRowIds.includes(row.id);
+              const isWordVisible =
+                visibilityMode === 'shown' ||
+                (visibilityMode === 'peek' && Boolean(revealedRows[row.id]));
+              const isPictureActive =
+                activeToken?.rowId === row.id &&
+                activeToken?.tokenIndex === row.syllables.length;
+
+              return (
+                <div
+                  key={row.id}
+                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                >
+                  {/* Syllables + Covered Picture */}
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+                    <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none">
+                      {rowIndex + 1}.
+                    </span>
+
+                    <div className="flex items-center gap-2 sm:gap-3">
+                      {row.syllables.map((syl, sylIndex) => {
+                        const isHighlighted =
+                          activeToken?.rowId === row.id &&
+                          activeToken?.tokenIndex === sylIndex;
+
+                        return (
+                          <button
+                            key={`${row.id}-syl-${sylIndex}`}
+                            type="button"
+                            onClick={() => handleTapSyllable(row.id, syl, sylIndex)}
+                            className={`font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-3 py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                              isHighlighted
+                                ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
+                            }`}
+                            aria-label={`អានព្យាង្គ ${syl}`}
+                          >
+                            {syl}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Picture Replacing the Covered Word */}
+                    <button
+                      type="button"
+                      onClick={() => handleTapPicture(row)}
+                      className={`relative group flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                        isPictureActive
+                          ? 'bg-amber-100 border-amber-400 scale-105 shadow-md animate-gentle-pop'
+                          : isRowCompleted
+                          ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
+                          : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
+                      }`}
+                      aria-label={
+                        isWordVisible
+                          ? `រូបភាព ${vocab.word}`
+                          : 'រូបភាពតំណាងពាក្យដែលបានបិទ — ចុចដើម្បីអាន'
+                      }
+                    >
+                      <PictureIllustration
+                        id={row.pictureId}
+                        className="w-20 h-20 sm:w-24 sm:h-24 transition-transform duration-200 group-hover:scale-105"
+                      />
+
+                      {isWordVisible ? (
+                        <span className="mt-1 font-khmer-textbook text-xl sm:text-2xl font-bold text-pink-700 animate-gentle-pop">
+                          {vocab.word}
+                        </span>
+                      ) : (
+                        <span className="mt-1 text-xs font-medium text-stone-400 group-hover:text-pink-600 transition-colors">
+                          {visibilityMode === 'peek' ? 'ចុចបើកពាក្យ' : 'ពាក្យបិទដោយរូប'}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Row Action & Completion */}
+                  <div className="flex items-center gap-3 self-end sm:self-center">
+                    {isRowCompleted && (
+                      <span
+                        className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
+                        title="បានអានរួច"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>រួចរាល់</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handlePlayRow(row)}
+                      className="px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                      <span>អានជួរនេះ</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right Control & Concept Deck (4 cols) */}
+        <aside className="lg:col-span-4 space-y-5">
+          {/* Progress Card */}
+          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-stone-900">វឌ្ឍនភាពមេរៀន</h2>
+              <span className="text-sm font-bold text-emerald-700 tabular-nums">
+                {completedCount} / {totalCount} ជួរ
+              </span>
+            </div>
+
+            <div className="w-full h-2.5 bg-stone-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300 rounded-full"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1 text-xs text-stone-500">
+              <span>ចុចលើព្យាង្គ ឬ រូបភាព ដើម្បីអាន</span>
+              {completedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onResetLessonProgress(lesson.id)}
+                  className="inline-flex items-center gap-1 text-stone-600 hover:text-stone-900 font-medium whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>រៀនម្ដងទៀត</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Picture-Word Visibility Controls */}
+          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+            <h2 className="text-sm font-bold text-stone-900">ការបង្ហាញពាក្យលើរូបភាព</h2>
+
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibilityMode('covered');
+                  setRevealedRows({});
+                }}
+                className={`px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold border transition-colors flex items-center justify-between ${
+                  visibilityMode === 'covered'
+                    ? 'bg-pink-50 border-pink-300 text-pink-900'
+                    : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <EyeOff className="w-4 h-4 shrink-0" />
+                  <span>បិទពាក្យទាំងអស់ (អានតាមរូបភាព)</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setVisibilityMode('peek')}
+                className={`px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold border transition-colors flex items-center justify-between ${
+                  visibilityMode === 'peek'
+                    ? 'bg-pink-50 border-pink-300 text-pink-900'
+                    : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>ចុចលើរូបភាព ដើម្បីបើកមើលពាក្យ</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setVisibilityMode('shown')}
+                className={`px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold border transition-colors flex items-center justify-between ${
+                  visibilityMode === 'shown'
+                    ? 'bg-pink-50 border-pink-300 text-pink-900'
+                    : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>បង្ហាញពាក្យក្រោមរូបភាពជានិច្ច</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Speed & Sound Controls */}
+          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-stone-900">ល្បឿនអាន និង សំឡេង</h2>
+              <button
+                type="button"
+                onClick={onToggleSound}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
+                  soundEnabled
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-stone-100 border-stone-200 text-stone-600'
+                }`}
+              >
+                {soundEnabled ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>បើកសំឡេង</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span>បិទសំឡេង</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-xl">
+              {(['slow', 'normal', 'fast'] as ReadingSpeed[]).map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => setSpeed(spd)}
+                  className={`py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    speed === spd
+                      ? 'bg-white text-stone-900 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {spd === 'slow' ? 'យឺត' : spd === 'normal' ? 'ធម្មតា' : 'លឿន'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Original Textbook Sample Reference */}
+          {lesson.referenceImage && (
+            <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowSampleSheet((prev) => !prev)}
+                className="w-full flex items-center justify-between text-xs font-bold text-stone-800 hover:text-pink-700 transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-pink-600" />
+                  <span>ទំព័រអត្ថបទគំរូដើម</span>
+                </span>
+                <span className="text-stone-500 font-medium">
+                  {showSampleSheet ? 'លាក់រូប' : 'បើកមើល'}
+                </span>
+              </button>
+
+              {showSampleSheet && (
+                <div className="pt-2 border-t border-stone-100">
+                  <img
+                    src={lesson.referenceImage}
+                    alt={`អត្ថបទគំរូដើម ${lesson.title}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto rounded-xl border border-stone-200 bg-white"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+};

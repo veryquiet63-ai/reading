@@ -1,0 +1,334 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, CheckCircle2, HelpCircle, RotateCcw, Star, Volume2 } from 'lucide-react';
+import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
+import { PictureId, ReadingLesson } from '../types/reading';
+import {
+  playGentleTryAgain,
+  playSuccessFanfare,
+  playSyllableChime,
+  speakKhmerText,
+} from '../utils/audio';
+import { PictureIllustration } from './PictureIllustration';
+
+interface QuizGameProps {
+  lessons: ReadingLesson[];
+  soundEnabled: boolean;
+  totalStars: number;
+  onEarnStar: () => void;
+}
+
+type QuizType = 'find-picture' | 'find-word';
+
+interface QuizQuestion {
+  syllables: string[];
+  targetId: PictureId;
+  options: PictureId[];
+}
+
+function buildQuestions(lessons: ReadingLesson[]): QuizQuestion[] {
+  const allRows = lessons.flatMap((l) => l.rows);
+  const shuffledRows = [...allRows].sort(() => Math.random() - 0.5);
+
+  return shuffledRows.slice(0, Math.min(8, shuffledRows.length)).map((row) => {
+    const distractors = VOCAB_LIST.filter((v) => v.id !== row.pictureId)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3)
+      .map((v) => v.id);
+
+    const options = [row.pictureId, ...distractors].sort(() => Math.random() - 0.5);
+    return {
+      syllables: row.syllables,
+      targetId: row.pictureId,
+      options,
+    };
+  });
+}
+
+export const QuizGame: React.FC<QuizGameProps> = ({
+  lessons,
+  soundEnabled,
+  totalStars,
+  onEarnStar,
+}) => {
+  const [quizType, setQuizType] = useState<QuizType>('find-picture');
+  const [questions, setQuestions] = useState<QuizQuestion[]>(() => buildQuestions(lessons));
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [selectedId, setSelectedId] = useState<PictureId | null>(null);
+  const [wrongAttempts, setWrongAttempts] = useState<PictureId[]>([]);
+  const [isCorrect, setIsCorrect] = useState(false);
+  const [sessionScore, setSessionScore] = useState(0);
+  const [finished, setFinished] = useState(false);
+
+  const currentQ = questions[currentIdx];
+  const targetVocab = useMemo(
+    () => (currentQ ? VOCABULARY_ITEMS[currentQ.targetId] : VOCAB_LIST[0]),
+    [currentQ]
+  );
+
+  const handleRestart = (nextType?: QuizType) => {
+    if (nextType) setQuizType(nextType);
+    setQuestions(buildQuestions(lessons));
+    setCurrentIdx(0);
+    setSelectedId(null);
+    setWrongAttempts([]);
+    setIsCorrect(false);
+    setSessionScore(0);
+    setFinished(false);
+  };
+
+  const handlePickOption = (optionId: PictureId) => {
+    if (isCorrect || !currentQ) return;
+
+    setSelectedId(optionId);
+    if (optionId === currentQ.targetId) {
+      setIsCorrect(true);
+      if (wrongAttempts.length === 0) {
+        setSessionScore((s) => s + 1);
+      }
+      onEarnStar();
+      playSuccessFanfare(soundEnabled);
+      speakKhmerText(
+        `${currentQ.syllables.join(' ')} ${targetVocab.word}`,
+        soundEnabled
+      );
+    } else {
+      if (!wrongAttempts.includes(optionId)) {
+        setWrongAttempts((prev) => [...prev, optionId]);
+      }
+      playGentleTryAgain(soundEnabled);
+    }
+  };
+
+  const handleNext = () => {
+    if (currentIdx + 1 >= questions.length) {
+      setFinished(true);
+      playSuccessFanfare(soundEnabled);
+    } else {
+      setCurrentIdx((i) => i + 1);
+      setSelectedId(null);
+      setWrongAttempts([]);
+      setIsCorrect(false);
+    }
+  };
+
+  if (!currentQ) {
+    return null;
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6">
+      {/* Mode Switch & Tally Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
+        <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-xl">
+          <button
+            type="button"
+            onClick={() => handleRestart('find-picture')}
+            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+              quizType === 'find-picture'
+                ? 'bg-white text-stone-900 shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            អានពាក្យ រករូបភាព
+          </button>
+          <button
+            type="button"
+            onClick={() => handleRestart('find-word')}
+            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+              quizType === 'find-word'
+                ? 'bg-white text-stone-900 shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            មើលរូបភាព ទាយពាក្យ
+          </button>
+        </div>
+
+        <div className="flex items-center gap-4 text-sm font-semibold text-stone-700 tabular-nums">
+          <span>
+            សំណួរ {Math.min(currentIdx + 1, questions.length)} / {questions.length}
+          </span>
+          <span aria-hidden="true" className="text-stone-300">
+            ·
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-amber-700">
+            <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+            <span>ផ្កាយសរុប៖ {totalStars}</span>
+          </span>
+        </div>
+      </div>
+
+      {finished ? (
+        <div className="bg-white border border-stone-200 rounded-2xl p-8 sm:p-12 text-center space-y-6 shadow-sm">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center">
+            <Star className="w-9 h-9 fill-amber-400 text-amber-500" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-bold text-stone-900">
+              ពូកែណាស់! កូនអានបានត្រឹមត្រូវ
+            </h2>
+            <p className="text-sm sm:text-base text-stone-600 tabular-nums">
+              ឆ្លើយត្រូវភ្លាមៗ {sessionScore} / {questions.length} សំណួរ
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleRestart()}
+            className="px-6 py-3 rounded-xl bg-pink-600 text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center gap-2"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>លេងម្ដងទៀត</span>
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-10 space-y-8 shadow-sm">
+          {/* Prompt Stage */}
+          <div className="flex flex-col items-center text-center space-y-5">
+            <p className="text-xs sm:text-sm font-semibold text-stone-500">
+              {quizType === 'find-picture'
+                ? 'ចូរអានល្បះខាងក្រោម រួចជ្រើសរើសរូបភាពឱ្យបានត្រឹមត្រូវ'
+                : 'តើរូបភាពតំណាងនេះ មានពាក្យអ្វី?'}
+            </p>
+
+            {quizType === 'find-picture' ? (
+              <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-6 py-5">
+                {currentQ.syllables.map((syl, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      playSyllableChime(idx, soundEnabled);
+                      speakKhmerText(syl, soundEnabled);
+                    }}
+                    className="font-khmer-textbook text-3xl sm:text-5xl font-bold text-stone-900 hover:text-amber-700 transition-colors"
+                  >
+                    {syl}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSyllableChime(3, soundEnabled);
+                    speakKhmerText(targetVocab.word, soundEnabled);
+                  }}
+                  className="font-khmer-textbook text-3xl sm:text-5xl font-bold text-pink-600 px-4 py-1.5 rounded-xl bg-pink-50 border border-pink-200 hover:bg-pink-100 transition-colors"
+                >
+                  {targetVocab.word}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakKhmerText(
+                      `${currentQ.syllables.join(' ')} ${targetVocab.word}`,
+                      soundEnabled
+                    )
+                  }
+                  className="p-2.5 rounded-xl bg-white border border-stone-200 text-stone-600 hover:text-stone-900"
+                  aria-label="ស្ដាប់ល្បះ"
+                >
+                  <Volume2 className="w-5 h-5" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-6 py-5">
+                <div className="flex items-center gap-3">
+                  {currentQ.syllables.map((syl, idx) => (
+                    <span
+                      key={idx}
+                      className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900"
+                    >
+                      {syl}
+                    </span>
+                  ))}
+                </div>
+                <div className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs">
+                  <PictureIllustration id={currentQ.targetId} className="w-24 h-24 sm:w-28 sm:h-28" />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4 Options Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {currentQ.options.map((optId) => {
+              const vocab = VOCABULARY_ITEMS[optId];
+              const isThisCorrect = isCorrect && optId === currentQ.targetId;
+              const isThisWrong = wrongAttempts.includes(optId);
+
+              return (
+                <button
+                  key={optId}
+                  type="button"
+                  disabled={isCorrect}
+                  onClick={() => handlePickOption(optId)}
+                  className={`p-5 rounded-2xl border-2 flex flex-col items-center justify-center gap-3 transition-all focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                    isThisCorrect
+                      ? 'bg-emerald-50 border-emerald-500 scale-[1.03] shadow-sm animate-gentle-pop'
+                      : isThisWrong
+                      ? 'bg-stone-100 border-stone-200 opacity-55 animate-gentle-wobble'
+                      : 'bg-white border-stone-200 hover:border-amber-400 hover:bg-amber-50/40 active:scale-95'
+                  }`}
+                >
+                  {quizType === 'find-picture' ? (
+                    <>
+                      <PictureIllustration id={optId} className="w-20 h-20 sm:w-24 sm:h-24" />
+                      {isThisCorrect && (
+                        <span className="font-khmer-textbook text-xl font-bold text-emerald-700">
+                          {vocab.word}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span
+                      className={`font-khmer-textbook text-2xl sm:text-3xl font-bold py-4 ${
+                        isThisCorrect ? 'text-emerald-700' : 'text-stone-900'
+                      }`}
+                    >
+                      {vocab.word}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Feedback & Next Row */}
+          <div className="min-h-[52px] flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-stone-100">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              {isCorrect ? (
+                <span className="text-emerald-700 inline-flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>
+                    ត្រឹមត្រូវ! «{currentQ.syllables.join(' ')} {targetVocab.word}»
+                  </span>
+                </span>
+              ) : wrongAttempts.length > 0 ? (
+                <span className="text-amber-700 inline-flex items-center gap-2">
+                  <HelpCircle className="w-5 h-5" />
+                  <span>សាកល្បងជ្រើសរើសម្ដងទៀតណា!</span>
+                </span>
+              ) : (
+                <span className="text-stone-400 font-normal">
+                  ចុចលើជម្រើសដែលត្រឹមត្រូវ
+                </span>
+              )}
+            </div>
+
+            {isCorrect && (
+              <button
+                type="button"
+                onClick={handleNext}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <span>
+                  {currentIdx + 1 >= questions.length ? 'មើលលទ្ធផល' : 'សំណួរបន្ទាប់'}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

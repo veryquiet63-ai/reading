@@ -1,0 +1,6 @@
+{
+  "name": "អានសប្បាយ — កម្មវិធីកុមារអានរូបភាព",
+  "description": "កម្មវិធីរៀនអានភាសាខ្មែរសម្រាប់កុមារ តាមអត្ថបទគំរូ និងពាក្យបិទជំនួសដោយរូបភាពតំណាង ប្រកបដោយភាពសប្បាយរីករាយ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

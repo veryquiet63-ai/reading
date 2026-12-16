@@ -1,19 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Mic, Plus, Volume2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Mic, Play, Plus, Volume2 } from 'lucide-react';
+import { ALL_CONSONANTS, ALL_VOWELS } from '../data/khmerLessons';
+import { AudioMode, CustomAudioItem } from '../types/reading';
 import {
-  ALL_CONSONANTS,
-  ALL_VOWELS,
-} from '../data/khmerLessons';
-import { CustomAudioItem } from '../types/reading';
-import {
+  isChimeModeEnabled,
+  isVoiceModeEnabled,
+  playConsonantChime,
   playRevealChime,
-  playSyllableChime,
+  playVowelChime,
   speakKhmerText,
+  stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
+import { AudioModeControl } from './AudioModeControl';
 
 interface SyllableBlenderProps {
-  soundEnabled: boolean;
+  audioMode: AudioMode;
+  onChangeAudioMode: (mode: AudioMode) => void;
+  bgMusicEnabled: boolean;
+  onToggleBgMusic: () => void;
   customAudioMap: Record<string, CustomAudioItem>;
   onOpenAudioInspector: (scope?: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel') => void;
 }
@@ -22,7 +27,10 @@ type SeriesFilter = 'all' | '1' | '2';
 type ChartScope = 'core' | 'all';
 
 export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
-  soundEnabled,
+  audioMode,
+  onChangeAudioMode,
+  bgMusicEnabled,
+  onToggleBgMusic,
   customAudioMap,
   onOpenAudioInspector,
 }) => {
@@ -36,10 +44,41 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     'ច',
     'ឆ',
   ]);
-  const [pulseResult, setPulseResult] = useState(false);
+  const [pulseTarget, setPulseTarget] = useState<string | null>(null);
   const [showSampleChart, setShowSampleChart] = useState(false);
 
+  const pulseTimerRef = useRef<number | null>(null);
+  const seqTimersRef = useRef<number[]>([]);
+
+  const voiceEnabled = isVoiceModeEnabled(audioMode);
+  const chimeEnabled = isChimeModeEnabled(audioMode);
   const combinedSyllable = `${selectedConsonant}${selectedVowel}`;
+
+  const clearTimers = () => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = null;
+    }
+    seqTimersRef.current.forEach((t) => window.clearTimeout(t));
+    seqTimersRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => {
+      clearTimers();
+      stopSpeaking();
+    };
+  }, []);
+
+  const triggerPulse = (key: string, ms = 320) => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    setPulseTarget(key);
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulseTarget((curr) => (curr === key ? null : curr));
+    }, ms);
+  };
 
   const visibleConsonants = useMemo(() => {
     if (seriesFilter === '1') return ALL_CONSONANTS.filter((c) => c.series === 1);
@@ -63,26 +102,116 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     text: string
   ): string | undefined => customAudioMap[toCustomAudioId(kind, text)]?.audioDataUrl;
 
-  const triggerBlend = (consonant: string, vowel: string) => {
-    const syllable = `${consonant}${vowel}`;
-    setSelectedConsonant(consonant);
-    setSelectedVowel(vowel);
+  const ensureConsonantInTable = (consonant: string) => {
     setTableConsonantChars((prev) =>
       prev.includes(consonant) ? prev : [consonant, ...prev.slice(0, 3)]
     );
-    setPulseResult(true);
-    const customAudio = getCustomAudio('syllable', syllable);
-    if (!customAudio) {
-      playRevealChime(soundEnabled);
+  };
+
+  const playConsonant = (consonant: string, pulseKey: string, cancelSequence = true) => {
+    if (cancelSequence) {
+      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
+      seqTimersRef.current = [];
     }
-    speakKhmerText(syllable, soundEnabled, 0.85, customAudio);
-    window.setTimeout(() => setPulseResult(false), 320);
+    setSelectedConsonant(consonant);
+    ensureConsonantInTable(consonant);
+    triggerPulse(pulseKey);
+
+    const idx = Math.max(0, ALL_CONSONANTS.findIndex((c) => c.char === consonant));
+    const customAudio = getCustomAudio('consonant', consonant);
+    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+      playConsonantChime(idx, true, voiceEnabled);
+    }
+    speakKhmerText(consonant, voiceEnabled, 0.85, customAudio, 'consonant');
+  };
+
+  const playVowel = (vowel: string, pulseKey: string, cancelSequence = true) => {
+    if (cancelSequence) {
+      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
+      seqTimersRef.current = [];
+    }
+    setSelectedVowel(vowel);
+    triggerPulse(pulseKey);
+
+    const idx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vowel));
+    const customAudio = getCustomAudio('vowel', vowel);
+    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+      playVowelChime(idx, true, voiceEnabled);
+    }
+    speakKhmerText(vowel, voiceEnabled, 0.85, customAudio, 'vowel');
+  };
+
+  const playSyllable = (
+    consonant: string,
+    vowel: string,
+    pulseKey: string,
+    cancelSequence = true
+  ) => {
+    if (cancelSequence) {
+      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
+      seqTimersRef.current = [];
+    }
+    const syllable = `${consonant}${vowel}`;
+    setSelectedConsonant(consonant);
+    setSelectedVowel(vowel);
+    ensureConsonantInTable(consonant);
+    triggerPulse(pulseKey, 360);
+
+    const customAudio = getCustomAudio('syllable', syllable);
+    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+      playRevealChime(true, voiceEnabled);
+    }
+    speakKhmerText(syllable, voiceEnabled, 0.85, customAudio, 'syllable');
+  };
+
+  const handlePlayBlendSequence = () => {
+    clearTimers();
+    stopSpeaking();
+
+    const cNow = selectedConsonant;
+    const vNow = selectedVowel;
+
+    playConsonant(cNow, 'eq-consonant', false);
+
+    const t1 = window.setTimeout(() => {
+      playVowel(vNow, 'eq-vowel', false);
+    }, 680);
+
+    const t2 = window.setTimeout(() => {
+      playSyllable(cNow, vNow, 'eq-result', false);
+    }, 1420);
+
+    seqTimersRef.current.push(t1, t2);
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
       {/* Left Interactive Blender & Reference Chart (Full width on Phone & Tablet) */}
-      <section className="min-w-0 lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-4 sm:p-6 lg:p-7 space-y-7 shadow-sm">
+      <section className="min-w-0 lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-4 sm:p-6 lg:p-7 space-y-6 shadow-sm">
+        {/* Audio & Chime Mode Controls */}
+        <div className="bg-stone-50/80 border border-stone-200/80 rounded-2xl p-3 sm:p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-stone-700">
+              របៀបសំឡេង &amp; ភ្លេង
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenAudioInspector('consonant')}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Mic className="w-3.5 h-3.5 text-pink-600" />
+              <span>ពិនិត្យ &amp; កែសំឡេង</span>
+            </button>
+          </div>
+          <AudioModeControl
+            compact
+            audioMode={audioMode}
+            onChangeAudioMode={onChangeAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={onToggleBgMusic}
+          />
+        </div>
+
         {/* Live Interactive Blending Equation */}
         <div className="border-b border-stone-100 pb-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -91,21 +220,23 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
                 ផ្គុំព្យញ្ជនៈ និង ស្រៈ
               </h1>
               <p className="text-xs sm:text-sm text-stone-500 mt-1">
-                ចុចជ្រើសរើសព្យញ្ជនៈ (ពណ៌ខៀវ) រួចផ្គុំជាមួយស្រៈ (ពណ៌ស្វាយ)
+                ចុចលើអក្សរ ស្រៈ ឬ ព្យាង្គផ្គុំ នីមួយៗ ដើម្បីស្ដាប់សំឡេង
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => onOpenAudioInspector('consonant')}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                onClick={handlePlayBlendSequence}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:border-amber-400 hover:bg-amber-50/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <Mic className="w-3.5 h-3.5 text-pink-600" />
-                <span>ពិនិត្យ &amp; កែសំឡេង</span>
+                <Play className="w-3.5 h-3.5 fill-current text-amber-600" />
+                <span>អានតាមលំដាប់</span>
               </button>
               <button
                 type="button"
-                onClick={() => triggerBlend(selectedConsonant, selectedVowel)}
+                onClick={() =>
+                  playSyllable(selectedConsonant, selectedVowel, 'eq-result')
+                }
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-xs sm:text-sm font-semibold hover:bg-amber-400 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Volume2 className="w-4 h-4" />
@@ -117,15 +248,12 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
           <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-5 py-6 bg-stone-50/70 border border-stone-200/80 rounded-2xl px-3 sm:px-5">
             <button
               type="button"
-              onClick={() => {
-                const customAudio = getCustomAudio('consonant', selectedConsonant);
-                if (!customAudio) {
-                  playSyllableChime(0, soundEnabled);
-                }
-                speakKhmerText(selectedConsonant, soundEnabled, 0.85, customAudio);
-              }}
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-blue-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#1D4ED8] hover:border-blue-400 transition-transform active:scale-95"
-              title="ព្យញ្ជនៈ"
+              onClick={() => playConsonant(selectedConsonant, 'eq-consonant')}
+              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-blue-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#1D4ED8] hover:border-blue-400 transition-transform active:scale-95 ${
+                pulseTarget === 'eq-consonant' ? 'animate-gentle-pop bg-blue-50 border-blue-500' : ''
+              }`}
+              title={`ព្យញ្ជនៈ ${selectedConsonant}`}
+              aria-label={`អានព្យញ្ជនៈ ${selectedConsonant}`}
             >
               {selectedConsonant}
             </button>
@@ -134,15 +262,12 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                const customAudio = getCustomAudio('vowel', selectedVowel);
-                if (!customAudio) {
-                  playSyllableChime(2, soundEnabled);
-                }
-                speakKhmerText(selectedVowel, soundEnabled, 0.85, customAudio);
-              }}
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-purple-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#7E22CE] hover:border-purple-400 transition-transform active:scale-95"
+              onClick={() => playVowel(selectedVowel, 'eq-vowel')}
+              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-purple-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#7E22CE] hover:border-purple-400 transition-transform active:scale-95 ${
+                pulseTarget === 'eq-vowel' ? 'animate-gentle-pop bg-purple-50 border-purple-500' : ''
+              }`}
               title={selectedVowelInfo?.name || 'ស្រៈ'}
+              aria-label={`អាន${selectedVowelInfo?.name || 'ស្រៈ'}`}
             >
               <span>{`◌${selectedVowel}`}</span>
             </button>
@@ -152,9 +277,11 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
             {/* Single contiguous text node so Khmer Unicode shapes cleanly (e.g. កា, កិ, កេ, កោ) without dotted circle */}
             <button
               type="button"
-              onClick={() => triggerBlend(selectedConsonant, selectedVowel)}
-              className={`min-w-[116px] h-24 sm:h-28 px-6 rounded-2xl bg-white border-2 border-amber-300 shadow-sm flex items-center justify-center font-khmer-textbook text-5xl sm:text-6xl font-bold text-stone-950 transition-transform hover:scale-105 ${
-                pulseResult ? 'animate-gentle-pop bg-amber-50' : ''
+              onClick={() =>
+                playSyllable(selectedConsonant, selectedVowel, 'eq-result')
+              }
+              className={`min-w-[116px] h-24 sm:h-28 px-6 rounded-2xl bg-white border-2 border-amber-300 shadow-sm flex items-center justify-center font-khmer-textbook text-5xl sm:text-6xl font-bold text-stone-950 transition-transform hover:scale-105 active:scale-95 ${
+                pulseTarget === 'eq-result' ? 'animate-gentle-pop bg-amber-50 border-amber-500' : ''
               }`}
               aria-label={`ព្យាង្គផ្គុំ ${combinedSyllable}`}
             >
@@ -163,32 +290,46 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-stone-500">
-            <span>
+            <button
+              type="button"
+              onClick={() => playConsonant(selectedConsonant, 'eq-consonant')}
+              className="px-2 py-1 rounded-lg hover:bg-blue-50 transition-colors"
+            >
               ព្យញ្ជនៈ{' '}
               <strong className="text-[#1D4ED8] font-khmer-textbook text-sm">
                 {selectedConsonant}
               </strong>{' '}
               ({selectedConsonantInfo?.series === 2 ? 'ពួក អ៊' : 'ពួក អ'})
-            </span>
+            </button>
             <span aria-hidden="true">·</span>
-            <span>
+            <button
+              type="button"
+              onClick={() => playVowel(selectedVowel, 'eq-vowel')}
+              className="px-2 py-1 rounded-lg hover:bg-purple-50 text-[#7E22CE] font-semibold transition-colors"
+            >
               {selectedVowelInfo?.name || `ស្រៈ ${selectedVowel}`}
-            </span>
+            </button>
             <span aria-hidden="true">·</span>
-            <span>
+            <button
+              type="button"
+              onClick={() =>
+                playSyllable(selectedConsonant, selectedVowel, 'eq-result')
+              }
+              className="px-2 py-1 rounded-lg hover:bg-amber-50 transition-colors"
+            >
               ព្យាង្គផ្គុំ៖{' '}
               <strong className="text-stone-900 font-khmer-textbook text-base">
                 {combinedSyllable}
               </strong>
-            </span>
+            </button>
           </div>
         </div>
 
-        {/* Reference Table matching Textbook Style */}
+        {/* Reference Table matching Textbook Style (Every cell independently clickable) */}
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h2 className="text-sm font-bold text-stone-900">
-              តារាងផ្គុំអក្សរ (ព្យញ្ជនៈ + {selectedVowelInfo?.name || `ស្រៈ ${selectedVowel}`})
+              តារាងផ្គុំអក្សរ (ចុចលើ ព្យញ្ជនៈ ស្រៈ ឬ ព្យាង្គ នីមួយៗ)
             </h2>
 
             <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl">
@@ -224,43 +365,67 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
           >
             {chartScope === 'core' ? (
               <>
-                {/* 2-Column Textbook Header */}
-                <div className="grid grid-cols-2 border-b-2 border-stone-800 bg-stone-50/50">
-                  <div className="py-4 text-center text-xs font-semibold text-stone-500 border-r-2 border-stone-800">
-                    ព្យញ្ជនៈ
-                  </div>
-                  <div className="py-3 text-center font-khmer-textbook text-3xl sm:text-4xl font-bold text-[#7E22CE]">
-                    {`◌${selectedVowel}`}
-                  </div>
+                {/* 2-Column Interactive Textbook Header */}
+                <div className="grid grid-cols-2 border-b-2 border-stone-800 bg-stone-50/70">
+                  <button
+                    type="button"
+                    onClick={() => playConsonant(selectedConsonant, 'table-header-c')}
+                    className={`py-4 px-2 text-center text-xs font-semibold text-stone-600 border-r-2 border-stone-800 hover:bg-blue-50/70 hover:text-[#1D4ED8] active:bg-blue-100/60 transition-colors inline-flex items-center justify-center gap-1.5 ${
+                      pulseTarget === 'table-header-c' ? 'bg-blue-50 text-[#1D4ED8]' : ''
+                    }`}
+                    aria-label={`ស្ដាប់ព្យញ្ជនៈ ${selectedConsonant}`}
+                  >
+                    <Volume2 className="w-3.5 h-3.5 opacity-70" />
+                    <span>ព្យញ្ជនៈ ({selectedConsonant})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => playVowel(selectedVowel, 'table-header-v')}
+                    className={`py-3 px-2 text-center font-khmer-textbook text-3xl sm:text-4xl font-bold text-[#7E22CE] hover:bg-purple-50/80 active:bg-purple-100/70 transition-colors flex items-center justify-center gap-2 ${
+                      pulseTarget === 'table-header-v'
+                        ? 'bg-purple-100/80 animate-gentle-pop'
+                        : ''
+                    }`}
+                    aria-label={`អាន${selectedVowelInfo?.name || 'ស្រៈ'}`}
+                  >
+                    <span>{`◌${selectedVowel}`}</span>
+                  </button>
                 </div>
 
                 {chartConsonants.map((c, idx) => {
                   const isRowSelected = c.char === selectedConsonant;
                   const rowSyllable = `${c.char}${selectedVowel}`;
+                  const cPulseKey = `table-c-${c.char}`;
+                  const sPulseKey = `table-s-${rowSyllable}`;
+
                   return (
-                    <button
+                    <div
                       key={c.char}
-                      type="button"
-                      onClick={() => triggerBlend(c.char, selectedVowel)}
-                      className={`w-full grid grid-cols-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                      className={`w-full grid grid-cols-2 text-center ${
                         idx < chartConsonants.length - 1 ? 'border-b-2 border-stone-800' : ''
-                      } ${isRowSelected ? 'bg-amber-50/90' : 'hover:bg-stone-50'}`}
+                      } ${isRowSelected ? 'bg-amber-50/70' : ''}`}
                     >
-                      <div
-                        className={`py-4 border-r-2 border-stone-800 font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#1D4ED8] ${
-                          isRowSelected && pulseResult ? 'animate-gentle-pop' : ''
+                      <button
+                        type="button"
+                        onClick={() => playConsonant(c.char, cPulseKey)}
+                        className={`py-4 border-r-2 border-stone-800 font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#1D4ED8] hover:bg-blue-50/80 active:scale-95 transition-all focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                          pulseTarget === cPulseKey ? 'bg-blue-100/70 animate-gentle-pop' : ''
                         }`}
+                        aria-label={`អានព្យញ្ជនៈ ${c.char}`}
                       >
                         {c.char}
-                      </div>
-                      <div
-                        className={`py-4 font-khmer-textbook text-4xl sm:text-5xl font-bold text-stone-950 ${
-                          isRowSelected && pulseResult ? 'animate-gentle-pop' : ''
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playSyllable(c.char, selectedVowel, sPulseKey)}
+                        className={`py-4 font-khmer-textbook text-4xl sm:text-5xl font-bold text-stone-950 hover:bg-amber-100/70 active:scale-95 transition-all focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                          pulseTarget === sPulseKey ? 'bg-amber-200/70 animate-gentle-pop' : ''
                         }`}
+                        aria-label={`អានព្យាង្គ ${rowSyllable}`}
                       >
                         {rowSyllable}
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                   );
                 })}
               </>
@@ -269,24 +434,38 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
                 {chartConsonants.map((c) => {
                   const isRowSelected = c.char === selectedConsonant;
                   const rowSyllable = `${c.char}${selectedVowel}`;
+                  const sPulseKey = `grid-s-${rowSyllable}`;
+                  const cPulseKey = `grid-c-${c.char}`;
                   return (
-                    <button
+                    <div
                       key={c.char}
-                      type="button"
-                      onClick={() => triggerBlend(c.char, selectedVowel)}
-                      className={`min-h-[56px] px-2 py-2.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                      className={`rounded-xl border overflow-hidden flex flex-col transition-all ${
                         isRowSelected
                           ? 'bg-amber-50 border-amber-400 shadow-xs'
-                          : 'bg-white border-stone-200 hover:border-amber-300 hover:bg-stone-50'
+                          : 'bg-white border-stone-200 hover:border-amber-300'
                       }`}
                     >
-                      <span className="font-khmer-textbook text-2xl sm:text-3xl font-bold text-stone-950">
+                      <button
+                        type="button"
+                        onClick={() => playSyllable(c.char, selectedVowel, sPulseKey)}
+                        className={`min-h-[46px] px-2 py-2 font-khmer-textbook text-2xl sm:text-3xl font-bold text-stone-950 hover:bg-amber-100/60 active:scale-95 transition-all ${
+                          pulseTarget === sPulseKey ? 'bg-amber-200/70 animate-gentle-pop' : ''
+                        }`}
+                        aria-label={`អានព្យាង្គ ${rowSyllable}`}
+                      >
                         {rowSyllable}
-                      </span>
-                      <span className="text-[11px] font-medium text-[#1D4ED8]">
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playConsonant(c.char, cPulseKey)}
+                        className={`min-h-[30px] py-1 border-t border-stone-100 text-xs font-bold text-[#1D4ED8] hover:bg-blue-50 active:scale-95 transition-colors ${
+                          pulseTarget === cPulseKey ? 'bg-blue-100 text-blue-900' : ''
+                        }`}
+                        aria-label={`អានព្យញ្ជនៈ ${c.char}`}
+                      >
                         {c.char}
-                      </span>
-                    </button>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -343,16 +522,18 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
           <div className="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-11 lg:grid-cols-5 gap-2">
             {visibleConsonants.map((c) => {
               const active = c.char === selectedConsonant;
+              const pKey = `picker-c-${c.char}`;
               return (
                 <button
                   key={c.char}
                   type="button"
-                  onClick={() => triggerBlend(c.char, selectedVowel)}
-                  className={`min-h-[46px] py-2 rounded-xl font-khmer-textbook text-xl sm:text-2xl font-bold border transition-all ${
+                  onClick={() => playConsonant(c.char, pKey)}
+                  className={`min-h-[46px] py-2 rounded-xl font-khmer-textbook text-xl sm:text-2xl font-bold border transition-all active:scale-95 ${
                     active
                       ? 'bg-blue-600 text-white border-blue-600 shadow-sm scale-[1.03]'
                       : 'bg-white text-[#1D4ED8] border-stone-200 hover:border-blue-300 hover:bg-blue-50/40'
-                  }`}
+                  } ${pulseTarget === pKey ? 'animate-gentle-pop' : ''}`}
+                  aria-label={`អានព្យញ្ជនៈ ${c.char}`}
                 >
                   {c.char}
                 </button>
@@ -373,17 +554,19 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
           <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-5 gap-2">
             {ALL_VOWELS.map((v) => {
               const active = v.char === selectedVowel;
+              const pKey = `picker-v-${v.char}`;
               return (
                 <button
                   key={v.char}
                   type="button"
-                  onClick={() => triggerBlend(selectedConsonant, v.char)}
+                  onClick={() => playVowel(v.char, pKey)}
                   title={v.name}
-                  className={`min-h-[46px] py-2 rounded-xl font-khmer-textbook text-xl sm:text-2xl font-bold border transition-all ${
+                  className={`min-h-[46px] py-2 rounded-xl font-khmer-textbook text-xl sm:text-2xl font-bold border transition-all active:scale-95 ${
                     active
                       ? 'bg-purple-700 text-white border-purple-700 shadow-sm scale-[1.03]'
                       : 'bg-white text-[#7E22CE] border-stone-200 hover:border-purple-300 hover:bg-purple-50/40'
-                  }`}
+                  } ${pulseTarget === pKey ? 'animate-gentle-pop' : ''}`}
+                  aria-label={`អាន${v.name}`}
                 >
                   {v.displaySample}
                 </button>

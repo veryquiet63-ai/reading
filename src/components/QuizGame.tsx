@@ -10,15 +10,19 @@ import {
   Volume2,
 } from 'lucide-react';
 import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
-import { PictureId, ReadingLesson, VocabItem, CustomAudioItem } from '../types/reading';
+import { PictureId, ReadingLesson, VocabItem, CustomAudioItem, AudioMode } from '../types/reading';
 import {
+  isChimeModeEnabled,
+  isVoiceModeEnabled,
   playGentleTryAgain,
+  playRevealChime,
   playSuccessFanfare,
   playSyllableChime,
   speakKhmerText,
   stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
+import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
 
 interface QuizGameProps {
@@ -26,7 +30,10 @@ interface QuizGameProps {
   vocabList: VocabItem[];
   vocabMap: Record<string, VocabItem>;
   customAudioMap: Record<string, CustomAudioItem>;
-  soundEnabled: boolean;
+  audioMode: AudioMode;
+  onChangeAudioMode: (mode: AudioMode) => void;
+  bgMusicEnabled: boolean;
+  onToggleBgMusic: () => void;
   totalStars: number;
   onEarnStar: () => void;
 }
@@ -114,10 +121,15 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   vocabList,
   vocabMap,
   customAudioMap,
-  soundEnabled,
+  audioMode,
+  onChangeAudioMode,
+  bgMusicEnabled,
+  onToggleBgMusic,
   totalStars,
   onEarnStar,
 }) => {
+  const voiceEnabled = isVoiceModeEnabled(audioMode);
+  const chimeEnabled = isChimeModeEnabled(audioMode);
   const [quizType, setQuizType] = useState<QuizType>('mixed');
   const [selectedLessonId, setSelectedLessonId] = useState<string>('all');
   const [questions, setQuestions] = useState<QuizQuestion[]>(() =>
@@ -178,7 +190,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
         setSessionScore((s) => s + 1);
       }
       onEarnStar();
-      playSuccessFanfare(soundEnabled);
+      playSuccessFanfare(chimeEnabled);
       const phrase =
         currentQ.syllables.length > 0
           ? `${currentQ.syllables.join(' ')} ${targetVocab.word}`
@@ -188,7 +200,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       }
       speechTimerRef.current = window.setTimeout(
         () => {
-          speakKhmerText(phrase, soundEnabled, 0.85, targetVocab.audioDataUrl);
+          speakKhmerText(phrase, voiceEnabled, 0.85, targetVocab.audioDataUrl);
         },
         targetVocab.audioDataUrl ? 340 : 0
       );
@@ -196,7 +208,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       if (!wrongAttempts.includes(optionId)) {
         setWrongAttempts((prev) => [...prev, optionId]);
       }
-      playGentleTryAgain(soundEnabled);
+      playGentleTryAgain(chimeEnabled);
     }
   };
 
@@ -208,7 +220,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     stopSpeaking();
     if (currentIdx + 1 >= questions.length) {
       setFinished(true);
-      playSuccessFanfare(soundEnabled);
+      playSuccessFanfare(chimeEnabled);
     } else {
       setCurrentIdx((i) => i + 1);
       setSelectedId(null);
@@ -331,6 +343,16 @@ export const QuizGame: React.FC<QuizGameProps> = ({
             );
           })}
         </div>
+
+        <div className="pt-2.5 border-t border-stone-100">
+          <AudioModeControl
+            compact
+            audioMode={audioMode}
+            onChangeAudioMode={onChangeAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={onToggleBgMusic}
+          />
+        </div>
       </div>
 
       {finished ? (
@@ -374,10 +396,10 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                     onClick={() => {
                       const customAudio =
                         customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
-                      if (!customAudio) {
-                        playSyllableChime(idx, soundEnabled);
+                      if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+                        playSyllableChime(idx, true, voiceEnabled);
                       }
-                      speakKhmerText(syl, soundEnabled, 0.85, customAudio);
+                      speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
                     }}
                     className="font-khmer-textbook text-3xl sm:text-5xl font-bold text-stone-900 hover:text-amber-700 transition-colors"
                   >
@@ -387,12 +409,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!targetVocab.audioDataUrl) {
-                      playSyllableChime(3, soundEnabled);
+                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
+                      playSyllableChime(3, true, voiceEnabled);
                     }
                     speakKhmerText(
                       targetVocab.word,
-                      soundEnabled,
+                      voiceEnabled,
                       0.85,
                       targetVocab.audioDataUrl
                     );
@@ -403,14 +425,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
+                      playRevealChime(true, voiceEnabled);
+                    }
                     speakKhmerText(
                       fullPhrase,
-                      soundEnabled,
+                      voiceEnabled,
                       0.85,
                       targetVocab.audioDataUrl
-                    )
-                  }
+                    );
+                  }}
                   className="min-w-[40px] min-h-[40px] p-2.5 rounded-xl bg-white border border-stone-200 text-stone-600 hover:text-stone-900 inline-flex items-center justify-center"
                   aria-label="ស្ដាប់ពាក្យ"
                 >
@@ -422,23 +447,47 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 {currentQ.syllables.length > 0 && (
                   <div className="flex items-center gap-3">
                     {currentQ.syllables.map((syl, idx) => (
-                      <span
+                      <button
                         key={idx}
-                        className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900"
+                        type="button"
+                        onClick={() => {
+                          const customAudio =
+                            customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
+                          if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+                            playSyllableChime(idx, true, voiceEnabled);
+                          }
+                          speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
+                        }}
+                        className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 py-1 rounded-lg"
                       >
                         {syl}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 )}
-                <div className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
+                      playRevealChime(true, voiceEnabled);
+                    }
+                    speakKhmerText(
+                      targetVocab.word,
+                      voiceEnabled,
+                      0.85,
+                      targetVocab.audioDataUrl
+                    );
+                  }}
+                  className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs hover:border-pink-400 active:scale-95 transition-all"
+                  aria-label="ស្ដាប់សំឡេងរូបភាព"
+                >
                   <PictureIllustration
                     id={currentQ.targetId}
                     imageUrl={targetVocab.imageDataUrl}
                     alt={targetVocab.word}
                     className="w-24 h-24 sm:w-28 sm:h-28"
                   />
-                </div>
+                </button>
               </div>
             )}
           </div>

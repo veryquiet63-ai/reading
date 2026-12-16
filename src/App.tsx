@@ -20,6 +20,7 @@ import {
   AccessRequest,
   AccessStatus,
   AppMode,
+  AudioMode,
   CustomAudioItem,
   CustomAudioKind,
   ReadingLesson,
@@ -35,7 +36,12 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
 import { AudioInspectorModal } from './components/AudioInspectorModal';
-import { toCustomAudioId } from './utils/audio';
+import {
+  isChimeModeEnabled,
+  startBackgroundMusic,
+  stopBackgroundMusic,
+  toCustomAudioId,
+} from './utils/audio';
 import {
   auth,
   checkGoogleRedirectResult,
@@ -71,6 +77,7 @@ const STORAGE_KEYS = {
   hiddenVocabIds: 'aan_sabay_hidden_vocab_v1',
   pendingNote: 'aan_sabay_pending_request_note_v1',
   pendingAuto: 'aan_sabay_pending_request_auto_v1',
+  audioMode: 'aan_sabay_audio_mode_v1',
 };
 
 const NAV_ITEMS: {
@@ -89,7 +96,18 @@ const BUILT_IN_ID_SET = new Set<string>(Object.keys(BUILT_IN_VOCABULARY));
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('read');
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [audioMode, setAudioMode] = useState<AudioMode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.audioMode);
+      if (saved === 'both' || saved === 'voice' || saved === 'chime' || saved === 'mute') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'both';
+  });
+  const [bgMusicEnabled, setBgMusicEnabled] = useState(false);
   const [autoPlaySignal] = useState(0);
 
   // Firebase Auth & Sync State
@@ -433,6 +451,38 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [totalStars]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.audioMode, audioMode);
+    } catch {
+      // ignore storage quota errors
+    }
+    if (audioMode === 'mute' && bgMusicEnabled) {
+      setBgMusicEnabled(false);
+    }
+  }, [audioMode, bgMusicEnabled]);
+
+  useEffect(() => {
+    if (bgMusicEnabled && audioMode !== 'mute') {
+      startBackgroundMusic();
+    } else {
+      stopBackgroundMusic();
+    }
+    return () => {
+      stopBackgroundMusic();
+    };
+  }, [bgMusicEnabled, audioMode]);
+
+  const handleToggleBgMusic = () => {
+    setBgMusicEnabled((prev) => {
+      const next = !prev;
+      if (next && audioMode === 'mute') {
+        setAudioMode('chime');
+      }
+      return next;
+    });
+  };
 
   const handleGoogleSignIn = async (useRedirect = false) => {
     setAuthBusy(true);
@@ -950,8 +1000,10 @@ export default function App() {
             customAudioMap={customAudioMap}
             activeLessonId={activeLessonId}
             onSelectLesson={setActiveLessonId}
-            soundEnabled={soundEnabled}
-            onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            audioMode={audioMode}
+            onChangeAudioMode={setAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={handleToggleBgMusic}
             completedRowIds={completedRowIds}
             onMarkRowCompleted={handleMarkRowCompleted}
             onResetLessonProgress={handleResetLessonProgress}
@@ -963,7 +1015,10 @@ export default function App() {
 
         {mode === 'blend' && (
           <SyllableBlender
-            soundEnabled={soundEnabled}
+            audioMode={audioMode}
+            onChangeAudioMode={setAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={handleToggleBgMusic}
             customAudioMap={customAudioMap}
             onOpenAudioInspector={openAudioInspector}
           />
@@ -975,7 +1030,10 @@ export default function App() {
             vocabList={vocabList}
             vocabMap={vocabMap}
             customAudioMap={customAudioMap}
-            soundEnabled={soundEnabled}
+            audioMode={audioMode}
+            onChangeAudioMode={setAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={handleToggleBgMusic}
             totalStars={totalStars}
             onEarnStar={() => setTotalStars((s) => s + 1)}
           />
@@ -983,7 +1041,7 @@ export default function App() {
 
         {mode === 'create' && (
           <LessonBuilder
-            soundEnabled={soundEnabled}
+            soundEnabled={isChimeModeEnabled(audioMode)}
             vocabList={vocabList}
             vocabMap={vocabMap}
             builtInIds={BUILT_IN_ID_SET}

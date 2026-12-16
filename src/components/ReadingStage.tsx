@@ -11,10 +11,10 @@ import {
   Square,
   Star,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { VOCABULARY_ITEMS } from '../data/khmerLessons';
 import {
+  AudioMode,
   CustomAudioItem,
   ReadingLesson,
   ReadingRow,
@@ -23,6 +23,8 @@ import {
   WordVisibilityMode,
 } from '../types/reading';
 import {
+  isChimeModeEnabled,
+  isVoiceModeEnabled,
   playRevealChime,
   playSuccessFanfare,
   playSyllableChime,
@@ -30,6 +32,7 @@ import {
   stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
+import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
 
 interface ReadingStageProps {
@@ -38,8 +41,10 @@ interface ReadingStageProps {
   customAudioMap: Record<string, CustomAudioItem>;
   activeLessonId: string;
   onSelectLesson: (id: string) => void;
-  soundEnabled: boolean;
-  onToggleSound: () => void;
+  audioMode: AudioMode;
+  onChangeAudioMode: (mode: AudioMode) => void;
+  bgMusicEnabled: boolean;
+  onToggleBgMusic: () => void;
   completedRowIds: string[];
   onMarkRowCompleted: (rowId: string) => void;
   onResetLessonProgress: (lessonId: string) => void;
@@ -60,8 +65,10 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   customAudioMap,
   activeLessonId,
   onSelectLesson,
-  soundEnabled,
-  onToggleSound,
+  audioMode,
+  onChangeAudioMode,
+  bgMusicEnabled,
+  onToggleBgMusic,
   completedRowIds,
   onMarkRowCompleted,
   onResetLessonProgress,
@@ -69,6 +76,8 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   onDeleteCustomLesson,
   onOpenAudioInspector,
 }) => {
+  const voiceEnabled = isVoiceModeEnabled(audioMode);
+  const chimeEnabled = isChimeModeEnabled(audioMode);
   const lesson = lessons.find((l) => l.id === activeLessonId) || lessons[0];
 
   const [visibilityMode, setVisibilityMode] = useState<WordVisibilityMode>('peek');
@@ -121,16 +130,16 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
     clearPlayback();
     setActiveToken({ rowId, tokenIndex: idx });
     const customAudio = getSyllableAudio(syllable);
-    if (!customAudio) {
-      playSyllableChime(idx, soundEnabled);
+    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+      playSyllableChime(idx, true, voiceEnabled);
     }
-    speakKhmerText(syllable, soundEnabled, 0.85, customAudio);
+    speakKhmerText(syllable, voiceEnabled, 0.85, customAudio, 'syllable');
 
     const timer = window.setTimeout(() => {
       setActiveToken((prev) =>
         prev?.rowId === rowId && prev?.tokenIndex === idx ? null : prev
       );
-    }, customAudio ? 850 : 500);
+    }, voiceEnabled && customAudio ? 850 : 500);
     playbackTimersRef.current.push(timer);
   };
 
@@ -151,37 +160,38 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       }));
     }
 
-    if (!vocab.audioDataUrl) {
-      playRevealChime(soundEnabled);
+    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+      playRevealChime(true, voiceEnabled);
     }
-    speakKhmerText(vocab.word, soundEnabled, 0.85, vocab.audioDataUrl);
+    speakKhmerText(vocab.word, voiceEnabled, 0.85, vocab.audioDataUrl);
     onMarkRowCompleted(row.id);
 
     const timer = window.setTimeout(() => {
       setActiveToken((prev) =>
         prev?.rowId === row.id && prev?.tokenIndex === tokenIdx ? null : prev
       );
-    }, vocab.audioDataUrl ? 1050 : 650);
+    }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
     playbackTimersRef.current.push(timer);
   };
 
   const scheduleRowPlayback = (row: ReadingRow, startOffsetMs: number, isFinalInPage: boolean) => {
     const stepMs = SPEED_MS[speed];
     const vocab = getVocab(row.pictureId);
-    const pictureWaitMs = vocab.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
+    const pictureWaitMs = voiceEnabled && vocab.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
 
     row.syllables.forEach((syl, idx) => {
       const customSylAudio = getSyllableAudio(syl);
       const t = window.setTimeout(() => {
         setActiveToken({ rowId: row.id, tokenIndex: idx });
-        if (!customSylAudio) {
-          playSyllableChime(idx, soundEnabled);
+        if (chimeEnabled && (!voiceEnabled || !customSylAudio)) {
+          playSyllableChime(idx, true, voiceEnabled);
         }
         speakKhmerText(
           syl,
-          soundEnabled,
+          voiceEnabled,
           speed === 'slow' ? 0.72 : 0.9,
-          customSylAudio
+          customSylAudio,
+          'syllable'
         );
       }, startOffsetMs + idx * stepMs);
       playbackTimersRef.current.push(t);
@@ -193,12 +203,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       if (visibilityMode === 'peek') {
         setRevealedRows((prev) => ({ ...prev, [row.id]: true }));
       }
-      if (!vocab.audioDataUrl) {
-        playRevealChime(soundEnabled);
+      if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+        playRevealChime(true, voiceEnabled);
       }
       speakKhmerText(
         vocab.word,
-        soundEnabled,
+        voiceEnabled,
         speed === 'slow' ? 0.75 : 0.9,
         vocab.audioDataUrl
       );
@@ -210,7 +220,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       const tEnd = window.setTimeout(() => {
         setActiveToken(null);
         setIsAutoPlaying(false);
-        playSuccessFanfare(soundEnabled);
+        playSuccessFanfare(chimeEnabled);
       }, pictureTime + pictureWaitMs + 220);
       playbackTimersRef.current.push(tEnd);
     }
@@ -304,10 +314,10 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               type="button"
               onClick={() => {
                 const titleAudio = getSyllableAudio(lesson.title);
-                if (!titleAudio) {
-                  playSyllableChime(0, soundEnabled);
+                if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
+                  playSyllableChime(0, true, voiceEnabled);
                 }
-                speakKhmerText(lesson.title, soundEnabled, 0.85, titleAudio);
+                speakKhmerText(lesson.title, voiceEnabled, 0.85, titleAudio, 'syllable');
               }}
               className="group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2 py-1 -mx-2 transition-transform active:scale-95"
               title="ចុចដើម្បីស្ដាប់ចំណងជើង"
@@ -552,30 +562,14 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
           {/* Speed & Sound Controls */}
           <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-stone-900">ល្បឿនអាន និង សំឡេង</h2>
-              <button
-                type="button"
-                onClick={onToggleSound}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
-                  soundEnabled
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-stone-100 border-stone-200 text-stone-600'
-                }`}
-              >
-                {soundEnabled ? (
-                  <>
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>បើកសំឡេង</span>
-                  </>
-                ) : (
-                  <>
-                    <VolumeX className="w-3.5 h-3.5" />
-                    <span>បិទសំឡេង</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <h2 className="text-sm font-bold text-stone-900">ល្បឿនអាន និង សំឡេង</h2>
+
+            <AudioModeControl
+              audioMode={audioMode}
+              onChangeAudioMode={onChangeAudioMode}
+              bgMusicEnabled={bgMusicEnabled}
+              onToggleBgMusic={onToggleBgMusic}
+            />
 
             <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-xl">
               {(['slow', 'normal', 'fast'] as ReadingSpeed[]).map((spd) => (

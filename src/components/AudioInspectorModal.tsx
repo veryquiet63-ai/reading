@@ -198,9 +198,15 @@ export const AudioInspectorModal: React.FC<AudioInspectorModalProps> = ({
     }
     setPlayingKey(entry.key);
     if (!entry.audioDataUrl) {
-      playSyllableChime(0, true);
+      playSyllableChime(0, true, true);
     }
-    speakKhmerText(entry.text, true, 0.85, entry.audioDataUrl);
+    speakKhmerText(
+      entry.text,
+      true,
+      0.85,
+      entry.audioDataUrl,
+      entry.kind === 'word' ? undefined : entry.kind
+    );
     window.setTimeout(() => {
       setPlayingKey((curr) => (curr === entry.key ? null : curr));
     }, entry.audioDataUrl ? 1400 : 750);

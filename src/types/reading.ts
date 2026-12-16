@@ -60,6 +60,7 @@ export interface VowelItem {
 
 export type WordVisibilityMode = 'covered' | 'peek' | 'shown';
 export type ReadingSpeed = 'slow' | 'normal' | 'fast';
+export type AudioMode = 'both' | 'voice' | 'chime' | 'mute';
 
 export type PromptStyleId = 'realistic_photo' | 'realistic_3d' | 'storybook_art';
 

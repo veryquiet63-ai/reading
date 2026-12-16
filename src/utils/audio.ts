@@ -1,11 +1,62 @@
-import { CustomAudioKind } from '../types/reading';
+import { AudioMode, CustomAudioKind } from '../types/reading';
 
 let audioContext: AudioContext | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
+let pendingSpeechTimer: number | null = null;
+let bgMusicTimer: number | null = null;
+let bgMusicStep = 0;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let voicesListenerAttached = false;
 
 export const MAX_AUDIO_DATA_URL_LENGTH = 350000;
 const TARGET_SAMPLE_RATE = 16000;
 const MAX_CLIP_SECONDS = 6.5;
+
+const KHMER_VOWEL_SPOKEN: Record<string, string> = {
+  'ា': 'ស្រៈ អា',
+  'ិ': 'ស្រៈ អិ',
+  'ី': 'ស្រៈ អី',
+  'ឹ': 'ស្រៈ អឹ',
+  'ឺ': 'ស្រៈ អឺ',
+  'ុ': 'ស្រៈ អុ',
+  'ូ': 'ស្រៈ អូ',
+  'ួ': 'ស្រៈ អួ',
+  'ើ': 'ស្រៈ អើ',
+  'ឿ': 'ស្រៈ អឿ',
+  'ៀ': 'ស្រៈ អៀ',
+  'េ': 'ស្រៈ អេ',
+  'ែ': 'ស្រៈ អែ',
+  'ៃ': 'ស្រៈ អៃ',
+  'ោ': 'ស្រៈ អោ',
+  'ៅ': 'ស្រៈ អៅ',
+  'ុំ': 'ស្រៈ អុំ',
+  'ំ': 'ស្រៈ អំ',
+  'ាំ': 'ស្រៈ អាំ',
+  'ះ': 'ស្រៈ អះ',
+  'ុះ': 'ស្រៈ អុះ',
+  'េះ': 'ស្រៈ អេះ',
+  'ោះ': 'ស្រៈ អោះ',
+};
+
+export function isVoiceModeEnabled(mode: AudioMode): boolean {
+  return mode === 'both' || mode === 'voice';
+}
+
+export function isChimeModeEnabled(mode: AudioMode): boolean {
+  return mode === 'both' || mode === 'chime';
+}
+
+export function normalizeKhmerForSpeech(
+  text: string,
+  kind?: CustomAudioKind
+): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  if (kind === 'vowel' || clean in KHMER_VOWEL_SPOKEN) {
+    return KHMER_VOWEL_SPOKEN[clean] || `ស្រៈ អ${clean}`;
+  }
+  return clean;
+}
 
 export function toCustomAudioId(kind: CustomAudioKind, text: string): string {
   const prefix = kind === 'consonant' ? 'c_' : kind === 'vowel' ? 'v_' : 's_';
@@ -31,15 +82,46 @@ function getAudioContext(): AudioContext | null {
   return audioContext;
 }
 
-const PENTATONIC_FREQS = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+function ensureSpeechVoicesLoaded(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  if (!voicesListenerAttached) {
+    voicesListenerAttached = true;
+    try {
+      window.speechSynthesis.addEventListener('voiceschanged', () => {
+        cachedVoices = window.speechSynthesis.getVoices();
+      });
+    } catch {
+      // ignore older Safari/WebView listener issues
+    }
+  }
+  const latest = window.speechSynthesis.getVoices();
+  if (latest.length > 0) {
+    cachedVoices = latest;
+  }
+  return cachedVoices;
+}
 
-export function playSyllableChime(stepIndex = 0, enabled = true): void {
+const PENTATONIC_FREQS = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+const CONSONANT_SCALE_FREQS = [
+  392.0, 440.0, 493.88, 523.25, 587.33, 659.25, 783.99, 880.0,
+];
+const VOWEL_SCALE_FREQS = [
+  659.25, 739.99, 783.99, 880.0, 987.77, 1046.5, 1174.66, 1318.51,
+];
+
+export function playConsonantChime(
+  index = 0,
+  enabled = true,
+  voiceAlsoActive = false
+): void {
   if (!enabled) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
-  const freq = PENTATONIC_FREQS[Math.abs(stepIndex) % PENTATONIC_FREQS.length];
+  const freq = CONSONANT_SCALE_FREQS[Math.abs(index) % CONSONANT_SCALE_FREQS.length];
   const now = ctx.currentTime;
+  const peakGain = voiceAlsoActive ? 0.07 : 0.17;
+  const duration = voiceAlsoActive ? 0.16 : 0.28;
 
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -47,22 +129,84 @@ export function playSyllableChime(stepIndex = 0, enabled = true): void {
   osc.frequency.setValueAtTime(freq, now);
 
   gain.gain.setValueAtTime(0.001, now);
-  gain.gain.exponentialRampToValueAtTime(0.16, now + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+export function playVowelChime(
+  index = 0,
+  enabled = true,
+  voiceAlsoActive = false
+): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const freq = VOWEL_SCALE_FREQS[Math.abs(index) % VOWEL_SCALE_FREQS.length];
+  const now = ctx.currentTime;
+  const peakGain = voiceAlsoActive ? 0.065 : 0.15;
+  const duration = voiceAlsoActive ? 0.18 : 0.3;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, now);
+  osc.frequency.exponentialRampToValueAtTime(freq * 1.04, now + duration * 0.5);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+export function playSyllableChime(
+  stepIndex = 0,
+  enabled = true,
+  voiceAlsoActive = false
+): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const freq = PENTATONIC_FREQS[Math.abs(stepIndex) % PENTATONIC_FREQS.length];
+  const now = ctx.currentTime;
+  const peakGain = voiceAlsoActive ? 0.07 : 0.16;
+  const duration = voiceAlsoActive ? 0.16 : 0.25;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, now);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
   osc.connect(gain);
   gain.connect(ctx.destination);
 
   osc.start(now);
-  osc.stop(now + 0.25);
+  osc.stop(now + duration + 0.02);
 }
 
-export function playRevealChime(enabled = true): void {
+export function playRevealChime(enabled = true, voiceAlsoActive = false): void {
   if (!enabled) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
   const notes = [659.25, 880.0];
+  const peakGain = voiceAlsoActive ? 0.065 : 0.15;
+  const duration = voiceAlsoActive ? 0.16 : 0.24;
+
   notes.forEach((freq, idx) => {
     const now = ctx.currentTime + idx * 0.08;
     const osc = ctx.createOscillator();
@@ -70,12 +214,12 @@ export function playRevealChime(enabled = true): void {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now);
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + duration + 0.02);
   });
 }
 
@@ -121,13 +265,56 @@ export function playGentleTryAgain(enabled = true): void {
   osc.stop(now + 0.22);
 }
 
+const BG_MELODY_NOTES = [
+  523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99,
+  523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 587.33,
+];
+
+function playSoftMusicBoxNote(freq: number): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(0.0005, now);
+  gain.gain.exponentialRampToValueAtTime(0.036, now + 0.03);
+  gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.48);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.5);
+}
+
+export function startBackgroundMusic(): void {
+  if (typeof window === 'undefined') return;
+  if (bgMusicTimer !== null) return;
+  playSoftMusicBoxNote(BG_MELODY_NOTES[bgMusicStep % BG_MELODY_NOTES.length]);
+  bgMusicStep += 1;
+  bgMusicTimer = window.setInterval(() => {
+    playSoftMusicBoxNote(BG_MELODY_NOTES[bgMusicStep % BG_MELODY_NOTES.length]);
+    bgMusicStep += 1;
+  }, 540);
+}
+
+export function stopBackgroundMusic(): void {
+  if (bgMusicTimer !== null) {
+    window.clearInterval(bgMusicTimer);
+    bgMusicTimer = null;
+  }
+}
+
 export function hasKhmerSpeechVoice(): boolean {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-  const voices = window.speechSynthesis.getVoices();
+  const voices = ensureSpeechVoicesLoaded();
   return voices.some((v) => v.lang.toLowerCase().startsWith('km'));
 }
 
 export function stopSpeaking(): void {
+  if (pendingSpeechTimer !== null) {
+    window.clearTimeout(pendingSpeechTimer);
+    pendingSpeechTimer = null;
+  }
   if (activeAudioEl) {
     try {
       activeAudioEl.pause();
@@ -138,23 +325,53 @@ export function stopSpeaking(): void {
     activeAudioEl = null;
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore cancel errors
+    }
   }
 }
 
-function speakViaSynthesis(text: string, rate = 0.85): void {
+function speakViaSynthesis(
+  text: string,
+  rate = 0.85,
+  kind?: CustomAudioKind
+): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  const voices = window.speechSynthesis.getVoices();
-  const khmerVoice = voices.find((v) => v.lang.toLowerCase().startsWith('km'));
-  if (!khmerVoice) return;
+  const speakable = normalizeKhmerForSpeech(text, kind);
+  if (!speakable) return;
 
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.voice = khmerVoice;
-  utterance.lang = 'km-KH';
-  utterance.rate = rate;
-  utterance.pitch = 1.05;
-  window.speechSynthesis.speak(utterance);
+  const voices = ensureSpeechVoicesLoaded();
+  const khmerVoice = voices.find((v) => v.lang.toLowerCase().startsWith('km'));
+
+  const doSpeak = () => {
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      const utterance = new SpeechSynthesisUtterance(speakable);
+      if (khmerVoice) {
+        utterance.voice = khmerVoice;
+      }
+      utterance.lang = 'km-KH';
+      utterance.rate = rate;
+      utterance.pitch = 1.04;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // ignore synthesis errors
+    }
+  };
+
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+    pendingSpeechTimer = window.setTimeout(() => {
+      pendingSpeechTimer = null;
+      doSpeak();
+    }, 30);
+  } else {
+    doSpeak();
+  }
 }
 
 export function playCustomAudioDataUrl(
@@ -192,7 +409,8 @@ export function speakKhmerText(
   text: string,
   enabled = true,
   rate = 0.85,
-  customAudioDataUrl?: string
+  customAudioDataUrl?: string,
+  kind?: CustomAudioKind
 ): void {
   if (!enabled || typeof window === 'undefined') return;
   stopSpeaking();
@@ -203,7 +421,7 @@ export function speakKhmerText(
     if (started) return;
   }
 
-  speakViaSynthesis(text, rate);
+  speakViaSynthesis(text, rate, kind);
 }
 
 export function getSupportedAudioMimeType(): string | undefined {
@@ -429,7 +647,6 @@ export async function processAudioBlobToDataUrl(
     if (encoded.dataUrl.length <= MAX_AUDIO_DATA_URL_LENGTH) {
       return encoded;
     }
-    // Trim slightly shorter if near max length
     return encodeSamplesToWavDataUrl(
       decoded.samples,
       decoded.sampleRate,

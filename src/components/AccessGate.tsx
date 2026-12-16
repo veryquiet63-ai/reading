@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Copy,
+  ExternalLink,
   LogIn,
   LogOut,
   Mail,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AccessRequest } from '../types/reading';
 import { ADMIN_EMAIL } from '../services/cloudSync';
+import { isEmbeddedIframe } from '../firebase';
 
 export const DEFAULT_REQUEST_MESSAGE =
   'សូមអនុម័តសិទ្ធិចូលប្រើកម្មវិធី អានសប្បាយ ផង។';
@@ -25,7 +27,7 @@ interface AccessGateProps {
   accessRequest: AccessRequest | null;
   busy: boolean;
   errorMessage: string;
-  onSignInAndRequest: (note: string) => void;
+  onSignInAndRequest: (note: string, useRedirect?: boolean) => void;
   onSignOut: () => void;
   onSubmitRequest: (note: string) => Promise<void>;
   onRefreshAccess: () => Promise<void>;
@@ -44,7 +46,11 @@ export function AccessGate({
   onRefreshAccess,
 }: AccessGateProps) {
   const [note, setNote] = useState(accessRequest?.note || DEFAULT_REQUEST_MESSAGE);
-  const [copied, setCopied] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const inIframe = isEmbeddedIframe();
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   useEffect(() => {
     if (accessRequest?.note) {
@@ -57,16 +63,27 @@ export function AccessGate({
   const handleCopyAdminEmail = async () => {
     try {
       await navigator.clipboard.writeText(ADMIN_EMAIL);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 2000);
     } catch {
       // Fallback ignored if clipboard permission denied
     }
   };
 
+  const handleCopyAppLink = async () => {
+    if (!currentUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
   const handleSignInSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSignInAndRequest(note.trim() || DEFAULT_REQUEST_MESSAGE);
+    onSignInAndRequest(note.trim() || DEFAULT_REQUEST_MESSAGE, false);
   };
 
   const handleUpdateSubmit = async (e: React.FormEvent) => {
@@ -127,7 +144,7 @@ export function AccessGate({
                 onClick={handleCopyAdminEmail}
                 className="min-h-[36px] px-3 py-1.5 rounded-lg border border-stone-200 text-xs font-semibold text-stone-700 hover:bg-stone-50 inline-flex items-center gap-1.5"
               >
-                {copied ? (
+                {copiedEmail ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-600" />
                     <span className="text-emerald-700">បានចម្លង</span>
@@ -151,8 +168,38 @@ export function AccessGate({
         </div>
 
         {errorMessage && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
-            {errorMessage}
+          <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs font-semibold text-amber-900 space-y-2">
+            <p className="leading-relaxed">{errorMessage}</p>
+            {inIframe && currentUrl && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <a
+                  href={currentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[34px] px-3 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>បើកក្នុង Chrome / Safari ពេញ</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyAppLink}
+                  className="min-h-[34px] px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>បានចម្លងតំណ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>ចម្លងតំណ</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -189,18 +236,45 @@ export function AccessGate({
               </p>
             </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#E11D74] text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center justify-center gap-2.5 disabled:opacity-60 shadow-xs"
-            >
-              <LogIn className="w-4 h-4 shrink-0" />
-              <span>
-                {busy
-                  ? 'កំពុងភ្ជាប់ និងផ្ញើសំណើ...'
-                  : 'ចូលគណនី Google និងផ្ញើសំណើទៅ Admin តែម្ដង'}
-              </span>
-            </button>
+            <div className="space-y-2.5">
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#E11D74] text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center justify-center gap-2.5 disabled:opacity-60 shadow-xs"
+              >
+                <LogIn className="w-4 h-4 shrink-0" />
+                <span>
+                  {busy
+                    ? 'កំពុងភ្ជាប់ និងផ្ញើសំណើ...'
+                    : 'ចូលគណនី Google និងផ្ញើសំណើទៅ Admin តែម្ដង'}
+                </span>
+              </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                {!inIframe ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onSignInAndRequest(note.trim() || DEFAULT_REQUEST_MESSAGE, true)
+                    }
+                    className="text-stone-600 hover:text-stone-900 underline font-medium"
+                  >
+                    បើ Popup មានបញ្ហា ចុចទីនេះដើម្បីចូលតាម Redirect
+                  </button>
+                ) : (
+                  <a
+                    href={currentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-stone-600 hover:text-stone-900 underline font-medium inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>បើចូលមិនបាន សូមបើកក្នុង Browser ពេញ</span>
+                  </a>
+                )}
+              </div>
+            </div>
           </form>
         ) : (
           <div className="space-y-4">

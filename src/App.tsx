@@ -32,7 +32,14 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
-import { auth, signInWithGoogle, signOutUser, testConnection } from './firebase';
+import {
+  auth,
+  checkGoogleRedirectResult,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+  signOutUser,
+  testConnection,
+} from './firebase';
 import {
   ADMIN_EMAIL,
   deleteAccessRequestDoc,
@@ -55,6 +62,8 @@ const STORAGE_KEYS = {
   totalStars: 'aan_sabay_total_stars_v1',
   customVocab: 'aan_sabay_custom_vocab_v1',
   hiddenVocabIds: 'aan_sabay_hidden_vocab_v1',
+  pendingNote: 'aan_sabay_pending_request_note_v1',
+  pendingAuto: 'aan_sabay_pending_request_auto_v1',
 };
 
 const NAV_ITEMS: {
@@ -154,8 +163,57 @@ export default function App() {
   };
 
   const lastSavedProgressSignature = useRef<string>('');
-  const pendingNoteRef = useRef<string>(DEFAULT_REQUEST_MESSAGE);
-  const autoSubmitOnSignInRef = useRef<boolean>(false);
+  const pendingNoteRef = useRef<string>(
+    (() => {
+      try {
+        return localStorage.getItem(STORAGE_KEYS.pendingNote) || DEFAULT_REQUEST_MESSAGE;
+      } catch {
+        return DEFAULT_REQUEST_MESSAGE;
+      }
+    })()
+  );
+  const autoSubmitOnSignInRef = useRef<boolean>(
+    (() => {
+      try {
+        return localStorage.getItem(STORAGE_KEYS.pendingAuto) === '1';
+      } catch {
+        return false;
+      }
+    })()
+  );
+
+  const clearPendingRequestStorage = () => {
+    autoSubmitOnSignInRef.current = false;
+    try {
+      localStorage.removeItem(STORAGE_KEYS.pendingAuto);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const formatGoogleAuthError = (error: unknown): string => {
+    const code = (error as { code?: string })?.code || '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code === 'auth/unauthorized-domain') {
+      return `ដែនវេបសាយ (${host}) មិនទាន់ត្រូវបានអនុញ្ញាតក្នុង Firebase Auth (Authorized Domains) ទេ។ សូមបន្ថែមដែននេះ ឬបើកពីតំណផ្លូវការ។`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'កម្មវិធីរុករកបានបិទ Popup។ សូមអនុញ្ញាត Popup ឬបើកក្នុង Chrome / Safari ពេញ ដើម្បីចូលគណនី Google។';
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      return 'បង្អួចចូលគណនី Google ត្រូវបានបិទមុនពេលបញ្ចប់។ ប្រសិនបើអ្នកកំពុងបើកក្នុង App / WebAPK សូមចុច «បើកក្នុង Chrome / Safari ពេញ» ឬចូលតាម Redirect។';
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      return 'កម្មវិធីរុករកនេះមិនគាំទ្រ Popup ទេ។ សូមបើកក្នុង Chrome / Safari ពេញ ឬចូលតាម Redirect។';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'មានបញ្ហាការតភ្ជាប់អ៊ីនធឺណិត។ សូមពិនិត្យអ៊ីនធឺណិត រួចសាកល្បងម្ដងទៀត។';
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return '';
+    }
+    return `ការចូលគណនី Google មិនបានសម្រេចទេ (${code || 'unknown'})។ សូមសាកល្បងបើកក្នុង Chrome / Safari ពេញ។`;
+  };
 
   const loadCloudBundleForUser = async (targetUser: User) => {
     const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current);
@@ -175,6 +233,12 @@ export default function App() {
 
   useEffect(() => {
     testConnection();
+    checkGoogleRedirectResult().catch((error) => {
+      clearPendingRequestStorage();
+      const msg = formatGoogleAuthError(error);
+      if (msg) setAuthMessage(msg);
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -190,7 +254,7 @@ export default function App() {
       }
 
       if (isAdminUser(nextUser)) {
-        autoSubmitOnSignInRef.current = false;
+        clearPendingRequestStorage();
         setCheckingAccess(false);
         setAccessRequest(null);
         try {
@@ -213,7 +277,7 @@ export default function App() {
       try {
         const myReq = await fetchMyAccessRequest(nextUser.uid);
         if (myReq?.status === 'approved') {
-          autoSubmitOnSignInRef.current = false;
+          clearPendingRequestStorage();
           setAccessRequest(myReq);
           await loadCloudBundleForUser(nextUser);
         } else if (!myReq || autoSubmitOnSignInRef.current) {
@@ -223,7 +287,7 @@ export default function App() {
             pendingNoteRef.current ||
             DEFAULT_REQUEST_MESSAGE;
           const submitted = await submitOrUpdateAccessRequest(nextUser, noteToSend);
-          autoSubmitOnSignInRef.current = false;
+          clearPendingRequestStorage();
           setAccessRequest(submitted);
           setAuthMessage('');
         } else {
@@ -231,9 +295,9 @@ export default function App() {
           setAuthMessage('');
         }
       } catch (err) {
-        autoSubmitOnSignInRef.current = false;
+        clearPendingRequestStorage();
         console.error('Access check error:', err);
-        setAuthMessage('មិនអាចពិនិត្យសិទ្ធិចូលប្រើបានទេ។ សូមព្យាយាមម្ដងទៀត។');
+        setAuthMessage('មិនអាចផ្ញើ ឬពិនិត្យសិទ្ធិស្នើសុំបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត រួចសាកល្បងម្ដងទៀត។');
       } finally {
         setCheckingAccess(false);
       }
@@ -331,28 +395,35 @@ export default function App() {
     }
   }, [totalStars]);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (useRedirect = false) => {
     setAuthBusy(true);
     setAuthMessage('');
     try {
-      await signInWithGoogle();
-    } catch (error) {
-      autoSubmitOnSignInRef.current = false;
-      const code = (error as { code?: string })?.code;
-      if (code === 'auth/popup-blocked') {
-        setAuthMessage('កម្មវិធីរុករកបានបិទ Popup។ សូមអនុញ្ញាត Popup ដើម្បីចូលគណនី Google។');
-      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setAuthMessage('ការចូលគណនី Google មិនបានសម្រេចទេ សូមសាកល្បងម្ដងទៀត។');
+      if (useRedirect) {
+        await signInWithGoogleRedirect();
+      } else {
+        await signInWithGoogle();
       }
+    } catch (error) {
+      clearPendingRequestStorage();
+      const msg = formatGoogleAuthError(error);
+      if (msg) setAuthMessage(msg);
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const handleSignInAndRequest = (note: string) => {
-    pendingNoteRef.current = note.trim().slice(0, 200) || DEFAULT_REQUEST_MESSAGE;
+  const handleSignInAndRequest = (note: string, useRedirect = false) => {
+    const cleanNote = note.trim().slice(0, 200) || DEFAULT_REQUEST_MESSAGE;
+    pendingNoteRef.current = cleanNote;
     autoSubmitOnSignInRef.current = true;
-    void handleGoogleSignIn();
+    try {
+      localStorage.setItem(STORAGE_KEYS.pendingNote, cleanNote);
+      localStorage.setItem(STORAGE_KEYS.pendingAuto, '1');
+    } catch {
+      // ignore storage errors
+    }
+    void handleGoogleSignIn(useRedirect);
   };
 
   const handleSignOut = async () => {
@@ -719,7 +790,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={authBusy}
-                onClick={handleGoogleSignIn}
+                onClick={() => handleGoogleSignIn(false)}
                 className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <LogIn className="w-3.5 h-3.5" />

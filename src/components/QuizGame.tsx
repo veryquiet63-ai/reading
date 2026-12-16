@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, HelpCircle, RotateCcw, Star, Volume2 } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  HelpCircle,
+  RotateCcw,
+  Shuffle,
+  Star,
+  Volume2,
+} from 'lucide-react';
 import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
 import { PictureId, ReadingLesson, VocabItem } from '../types/reading';
 import {
@@ -19,31 +28,80 @@ interface QuizGameProps {
   onEarnStar: () => void;
 }
 
-type QuizType = 'find-picture' | 'find-word';
+type QuizType = 'find-picture' | 'find-word' | 'mixed';
+type SingleQuestionType = 'find-picture' | 'find-word';
 
 interface QuizQuestion {
   syllables: string[];
   targetId: PictureId;
   options: PictureId[];
+  questionType: SingleQuestionType;
 }
 
-function buildQuestions(lessons: ReadingLesson[], vocabList: VocabItem[]): QuizQuestion[] {
+function buildQuestions(
+  lessons: ReadingLesson[],
+  vocabList: VocabItem[],
+  quizType: QuizType,
+  selectedLessonId: string
+): QuizQuestion[] {
   const pool = vocabList.length >= 4 ? vocabList : VOCAB_LIST;
-  const allRows = lessons.flatMap((l) => l.rows);
-  const shuffledRows = [...allRows].sort(() => Math.random() - 0.5);
+  const poolIds = new Set(pool.map((v) => v.id));
 
-  return shuffledRows.slice(0, Math.min(8, shuffledRows.length)).map((row) => {
-    const distractors = pool
-      .filter((v) => v.id !== row.pictureId)
+  let candidatePrompts: { syllables: string[]; pictureId: PictureId }[] = [];
+
+  if (selectedLessonId === 'all') {
+    const lessonPrompts = lessons.flatMap((l) =>
+      l.rows.map((r) => ({ syllables: r.syllables, pictureId: r.pictureId }))
+    );
+    const usedIds = new Set(lessonPrompts.map((p) => p.pictureId));
+    // Include extra/imported vocab cards not currently attached to any lesson row
+    const extraVocabPrompts = pool
+      .filter((v) => !usedIds.has(v.id))
+      .map((v) => ({ syllables: [], pictureId: v.id }));
+    candidatePrompts = [...lessonPrompts, ...extraVocabPrompts];
+  } else {
+    const targetLesson = lessons.find((l) => l.id === selectedLessonId) || lessons[0];
+    if (targetLesson) {
+      candidatePrompts = targetLesson.rows.map((r) => ({
+        syllables: r.syllables,
+        pictureId: r.pictureId,
+      }));
+    }
+  }
+
+  // Fallback if selected lesson had no valid rows
+  if (candidatePrompts.length === 0) {
+    candidatePrompts = pool.map((v) => ({ syllables: [], pictureId: v.id }));
+  }
+
+  const shuffled = [...candidatePrompts].sort(() => Math.random() - 0.5);
+  const limitCount =
+    selectedLessonId === 'all' ? Math.min(8, shuffled.length) : shuffled.length;
+  const picked = shuffled.slice(0, limitCount);
+
+  return picked.map((row, idx) => {
+    const distractorSource = pool.filter((v) => v.id !== row.pictureId);
+    const distractors = distractorSource
       .sort(() => Math.random() - 0.5)
       .slice(0, 3)
       .map((v) => v.id);
 
-    const options = [row.pictureId, ...distractors].sort(() => Math.random() - 0.5);
+    const options = [row.pictureId, ...distractors]
+      .filter((id) => poolIds.has(id) || Boolean(VOCABULARY_ITEMS[id]) || id === row.pictureId)
+      .sort(() => Math.random() - 0.5);
+
+    const questionType: SingleQuestionType =
+      quizType === 'mixed'
+        ? idx % 2 === 0
+          ? 'find-picture'
+          : 'find-word'
+        : quizType;
+
     return {
       syllables: row.syllables,
       targetId: row.pictureId,
       options,
+      questionType,
     };
   });
 }
@@ -56,9 +114,10 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   totalStars,
   onEarnStar,
 }) => {
-  const [quizType, setQuizType] = useState<QuizType>('find-picture');
+  const [quizType, setQuizType] = useState<QuizType>('mixed');
+  const [selectedLessonId, setSelectedLessonId] = useState<string>('all');
   const [questions, setQuestions] = useState<QuizQuestion[]>(() =>
-    buildQuestions(lessons, vocabList)
+    buildQuestions(lessons, vocabList, 'mixed', 'all')
   );
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<PictureId | null>(null);
@@ -76,9 +135,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     [currentQ, vocabMap, vocabList]
   );
 
-  const handleRestart = (nextType?: QuizType) => {
+  const handleRestart = (nextType?: QuizType, nextLessonId?: string) => {
+    const effectiveType = nextType ?? quizType;
+    const effectiveLessonId = nextLessonId ?? selectedLessonId;
     if (nextType) setQuizType(nextType);
-    setQuestions(buildQuestions(lessons, vocabList));
+    if (nextLessonId) setSelectedLessonId(nextLessonId);
+    setQuestions(buildQuestions(lessons, vocabList, effectiveType, effectiveLessonId));
     setCurrentIdx(0);
     setSelectedId(null);
     setWrongAttempts([]);
@@ -98,10 +160,11 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       }
       onEarnStar();
       playSuccessFanfare(soundEnabled);
-      speakKhmerText(
-        `${currentQ.syllables.join(' ')} ${targetVocab.word}`,
-        soundEnabled
-      );
+      const phrase =
+        currentQ.syllables.length > 0
+          ? `${currentQ.syllables.join(' ')} ${targetVocab.word}`
+          : targetVocab.word;
+      speakKhmerText(phrase, soundEnabled);
     } else {
       if (!wrongAttempts.includes(optionId)) {
         setWrongAttempts((prev) => [...prev, optionId]);
@@ -126,46 +189,115 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     return null;
   }
 
+  const activeQuestionType = currentQ.questionType;
+  const fullPhrase =
+    currentQ.syllables.length > 0
+      ? `${currentQ.syllables.join(' ')} ${targetVocab.word}`
+      : targetVocab.word;
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Mode Switch & Tally Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
-        <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => handleRestart('find-picture')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-              quizType === 'find-picture'
-                ? 'bg-white text-stone-900 shadow-sm'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
+    <div className="max-w-4xl mx-auto space-y-4 sm:space-y-5">
+      {/* Mode Switch + Tally + Lesson Scope Selector */}
+      <div className="bg-white border border-stone-200 rounded-2xl p-3.5 sm:p-4 space-y-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* 3 Quiz Modes: Find Picture / Find Word / Mixed */}
+          <div
+            className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-xl w-full sm:w-auto"
+            role="tablist"
+            aria-label="ប្រភេទល្បែង"
           >
-            អានពាក្យ រករូបភាព
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRestart('find-word')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-              quizType === 'find-word'
-                ? 'bg-white text-stone-900 shadow-sm'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            មើលរូបភាព ទាយពាក្យ
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={quizType === 'mixed'}
+              onClick={() => handleRestart('mixed', selectedLessonId)}
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+                quizType === 'mixed'
+                  ? 'bg-white text-pink-700 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5 shrink-0" />
+              <span>ចម្រុះ រូប &amp; ពាក្យ</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={quizType === 'find-picture'}
+              onClick={() => handleRestart('find-picture', selectedLessonId)}
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                quizType === 'find-picture'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              អានពាក្យ រករូប
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={quizType === 'find-word'}
+              onClick={() => handleRestart('find-word', selectedLessonId)}
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                quizType === 'find-word'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              មើលរូប ទាយពាក្យ
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs sm:text-sm font-semibold text-stone-700 tabular-nums">
+            <span>
+              សំណួរ {Math.min(currentIdx + 1, questions.length)} / {questions.length}
+            </span>
+            <span aria-hidden="true" className="text-stone-300">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-amber-700">
+              <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+              <span>ផ្កាយ៖ {totalStars}</span>
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-4 text-sm font-semibold text-stone-700 tabular-nums">
-          <span>
-            សំណួរ {Math.min(currentIdx + 1, questions.length)} / {questions.length}
+        {/* Lesson Filter Strip: Mixed Across All Lessons or Specific Lesson */}
+        <div className="pt-2.5 border-t border-stone-100 flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap">
+          <span className="text-xs font-semibold text-stone-500 inline-flex items-center gap-1 shrink-0">
+            <BookOpen className="w-3.5 h-3.5 text-stone-400" />
+            <span>មេរៀន៖</span>
           </span>
-          <span aria-hidden="true" className="text-stone-300">
-            ·
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-amber-700">
-            <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
-            <span>ផ្កាយសរុប៖ {totalStars}</span>
-          </span>
+
+          <button
+            type="button"
+            onClick={() => handleRestart(quizType, 'all')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
+              selectedLessonId === 'all'
+                ? 'bg-stone-900 text-white border-stone-900'
+                : 'bg-white text-stone-700 border-stone-200 hover:border-pink-300'
+            }`}
+          >
+            ចម្រុះគ្រប់មេរៀន
+          </button>
+
+          {lessons.map((l) => {
+            const active = selectedLessonId === l.id;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => handleRestart(quizType, l.id)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-xl font-khmer-textbook text-sm font-bold transition-colors whitespace-nowrap shrink-0 border ${
+                  active
+                    ? 'bg-pink-600 text-white border-pink-600'
+                    : 'bg-white text-stone-700 border-stone-200 hover:border-pink-300'
+                }`}
+              >
+                {l.title}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -192,17 +324,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           </button>
         </div>
       ) : (
-        <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-10 space-y-8 shadow-sm">
+        <div className="bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-6 sm:space-y-8 shadow-sm">
           {/* Prompt Stage */}
-          <div className="flex flex-col items-center text-center space-y-5">
+          <div className="flex flex-col items-center text-center space-y-4">
             <p className="text-xs sm:text-sm font-semibold text-stone-500">
-              {quizType === 'find-picture'
-                ? 'ចូរអានល្បះខាងក្រោម រួចជ្រើសរើសរូបភាពឱ្យបានត្រឹមត្រូវ'
+              {activeQuestionType === 'find-picture'
+                ? 'ចូរអានពាក្យខាងក្រោម រួចជ្រើសរើសរូបភាពឱ្យបានត្រឹមត្រូវ'
                 : 'តើរូបភាពតំណាងនេះ មានពាក្យអ្វី?'}
             </p>
 
-            {quizType === 'find-picture' ? (
-              <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-6 py-5">
+            {activeQuestionType === 'find-picture' ? (
+              <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-5 py-4 sm:px-6 sm:py-5">
                 {currentQ.syllables.map((syl, idx) => (
                   <button
                     key={idx}
@@ -228,30 +360,27 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    speakKhmerText(
-                      `${currentQ.syllables.join(' ')} ${targetVocab.word}`,
-                      soundEnabled
-                    )
-                  }
-                  className="p-2.5 rounded-xl bg-white border border-stone-200 text-stone-600 hover:text-stone-900"
-                  aria-label="ស្ដាប់ល្បះ"
+                  onClick={() => speakKhmerText(fullPhrase, soundEnabled)}
+                  className="min-w-[40px] min-h-[40px] p-2.5 rounded-xl bg-white border border-stone-200 text-stone-600 hover:text-stone-900 inline-flex items-center justify-center"
+                  aria-label="ស្ដាប់ពាក្យ"
                 >
                   <Volume2 className="w-5 h-5" />
                 </button>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center justify-center gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-6 py-5">
-                <div className="flex items-center gap-3">
-                  {currentQ.syllables.map((syl, idx) => (
-                    <span
-                      key={idx}
-                      className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900"
-                    >
-                      {syl}
-                    </span>
-                  ))}
-                </div>
+              <div className="flex flex-wrap items-center justify-center gap-4 bg-stone-50 border border-stone-200 rounded-2xl px-5 py-4 sm:px-6 sm:py-5">
+                {currentQ.syllables.length > 0 && (
+                  <div className="flex items-center gap-3">
+                    {currentQ.syllables.map((syl, idx) => (
+                      <span
+                        key={idx}
+                        className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900"
+                      >
+                        {syl}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs">
                   <PictureIllustration
                     id={currentQ.targetId}
@@ -265,11 +394,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           </div>
 
           {/* 4 Options Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {currentQ.options.map((optId) => {
               const vocab = vocabMap[optId] || VOCABULARY_ITEMS[optId] || targetVocab;
               const isThisCorrect = isCorrect && optId === currentQ.targetId;
               const isThisWrong = wrongAttempts.includes(optId);
+              const isThisSelected = selectedId === optId;
 
               return (
                 <button
@@ -277,15 +407,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   type="button"
                   disabled={isCorrect}
                   onClick={() => handlePickOption(optId)}
-                  className={`p-5 rounded-2xl border-2 flex flex-col items-center justify-center gap-3 transition-all focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                  className={`p-4 sm:p-5 rounded-2xl border-2 flex flex-col items-center justify-center gap-2.5 transition-all focus-visible:outline-2 focus-visible:outline-pink-600 ${
                     isThisCorrect
                       ? 'bg-emerald-50 border-emerald-500 scale-[1.03] shadow-sm animate-gentle-pop'
                       : isThisWrong
                       ? 'bg-stone-100 border-stone-200 opacity-55 animate-gentle-wobble'
+                      : isThisSelected
+                      ? 'bg-amber-50/40 border-amber-400'
                       : 'bg-white border-stone-200 hover:border-amber-400 hover:bg-amber-50/40 active:scale-95'
                   }`}
                 >
-                  {quizType === 'find-picture' ? (
+                  {activeQuestionType === 'find-picture' ? (
                     <>
                       <PictureIllustration
                         id={optId}
@@ -319,9 +451,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               {isCorrect ? (
                 <span className="text-emerald-700 inline-flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5" />
-                  <span>
-                    ត្រឹមត្រូវ! «{currentQ.syllables.join(' ')} {targetVocab.word}»
-                  </span>
+                  <span>ត្រឹមត្រូវ! «{fullPhrase}»</span>
                 </span>
               ) : wrongAttempts.length > 0 ? (
                 <span className="text-amber-700 inline-flex items-center gap-2">
@@ -339,7 +469,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               <button
                 type="button"
                 onClick={handleNext}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
                 <span>
                   {currentIdx + 1 >= questions.length ? 'មើលលទ្ធផល' : 'សំណួរបន្ទាប់'}

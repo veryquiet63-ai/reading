@@ -20,6 +20,8 @@ import {
   AccessRequest,
   AccessStatus,
   AppMode,
+  AudioInspectorLaunch,
+  AudioInspectorScope,
   AudioMode,
   CustomAudioItem,
   CustomAudioKind,
@@ -127,9 +129,14 @@ export default function App() {
   const [adminBusyUid, setAdminBusyUid] = useState<string | null>(null);
   const [adminError, setAdminError] = useState('');
   const [audioInspectorOpen, setAudioInspectorOpen] = useState(false);
-  const [audioInspectorScope, setAudioInspectorScope] = useState<
-    'all' | 'word' | 'syllable' | 'consonant' | 'vowel'
-  >('all');
+  const [audioInspectorScope, setAudioInspectorScope] =
+    useState<AudioInspectorScope>('all');
+  const [audioInspectorFocusKey, setAudioInspectorFocusKey] = useState<string | undefined>(
+    undefined
+  );
+  const [audioInspectorVowelFilter, setAudioInspectorVowelFilter] = useState<
+    string | undefined
+  >(undefined);
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -763,9 +770,17 @@ export default function App() {
   };
 
   const openAudioInspector = (
-    scope: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel' = 'all'
+    target: AudioInspectorScope | AudioInspectorLaunch = 'all'
   ) => {
-    setAudioInspectorScope(scope);
+    if (typeof target === 'string') {
+      setAudioInspectorScope(target);
+      setAudioInspectorFocusKey(undefined);
+      setAudioInspectorVowelFilter(undefined);
+    } else {
+      setAudioInspectorScope(target.scope || 'all');
+      setAudioInspectorFocusKey(target.focusKey);
+      setAudioInspectorVowelFilter(target.syllableVowelFilter);
+    }
     setAudioInspectorOpen(true);
   };
 
@@ -1036,6 +1051,7 @@ export default function App() {
             onToggleBgMusic={handleToggleBgMusic}
             totalStars={totalStars}
             onEarnStar={() => setTotalStars((s) => s + 1)}
+            onOpenAudioInspector={openAudioInspector}
           />
         )}
 
@@ -1127,6 +1143,8 @@ export default function App() {
       <AudioInspectorModal
         isOpen={audioInspectorOpen}
         initialScope={audioInspectorScope}
+        initialFocusKey={audioInspectorFocusKey}
+        initialSyllableVowelFilter={audioInspectorVowelFilter}
         lessons={allLessons}
         vocabList={vocabList}
         customAudioMap={customAudioMap}

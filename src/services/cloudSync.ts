@@ -303,7 +303,7 @@ export async function ensureAndLoadCloudUser(
     const q = query(
       collection(db, 'users', uid, 'customAudio'),
       where('ownerId', '==', uid),
-      limit(250)
+      limit(1000)
     );
     const snap = await getDocs(q);
     cloudAudio = snap.docs

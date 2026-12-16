@@ -46,16 +46,20 @@ export interface ReadingLesson {
   rows: ReadingRow[];
 }
 
+export type ConsonantSeries = 1 | 2;
+
 export interface ConsonantItem {
   char: string;
   name: string;
-  series: 1 | 2;
+  series: ConsonantSeries;
 }
 
 export interface VowelItem {
   char: string;
   name: string;
   displaySample: string;
+  series1Spoken: string;
+  series2Spoken: string;
 }
 
 export type WordVisibilityMode = 'covered' | 'peek' | 'shown';
@@ -70,6 +74,20 @@ export interface PromptWordEntry {
 }
 
 export type CustomAudioKind = 'syllable' | 'consonant' | 'vowel';
+export type AudioInspectorScope =
+  | 'all'
+  | 'word'
+  | 'syllable'
+  | 'consonant'
+  | 'vowel'
+  | 'vowel-1'
+  | 'vowel-2';
+
+export interface AudioInspectorLaunch {
+  scope?: AudioInspectorScope;
+  focusKey?: string;
+  syllableVowelFilter?: string;
+}
 
 export interface CustomAudioItem {
   id: string;

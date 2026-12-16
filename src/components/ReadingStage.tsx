@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { VOCABULARY_ITEMS } from '../data/khmerLessons';
 import {
+  AudioInspectorLaunch,
+  AudioInspectorScope,
   AudioMode,
   CustomAudioItem,
   ReadingLesson,
@@ -50,7 +52,7 @@ interface ReadingStageProps {
   onResetLessonProgress: (lessonId: string) => void;
   autoPlaySignal: number;
   onDeleteCustomLesson?: (lessonId: string) => void;
-  onOpenAudioInspector: (scope?: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel') => void;
+  onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
 }
 
 const SPEED_MS: Record<ReadingSpeed, number> = {
@@ -89,6 +91,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   } | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [showSampleSheet, setShowSampleSheet] = useState(false);
+  const [editAudioMode, setEditAudioMode] = useState(false);
 
   const playbackTimersRef = useRef<number[]>([]);
 
@@ -128,6 +131,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
   const handleTapSyllable = (rowId: string, syllable: string, idx: number) => {
     clearPlayback();
+    if (editAudioMode) {
+      onOpenAudioInspector({
+        scope: 'syllable',
+        focusKey: `syllable:${toCustomAudioId('syllable', syllable)}`,
+      });
+      return;
+    }
     setActiveToken({ rowId, tokenIndex: idx });
     const customAudio = getSyllableAudio(syllable);
     if (chimeEnabled && (!voiceEnabled || !customAudio)) {
@@ -149,6 +159,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   const handleTapPicture = (row: ReadingRow) => {
     clearPlayback();
     const vocab = getVocab(row.pictureId);
+    if (editAudioMode) {
+      onOpenAudioInspector({
+        scope: 'word',
+        focusKey: `word:${vocab.id}`,
+      });
+      return;
+    }
     const tokenIdx = row.syllables.length;
 
     setActiveToken({ rowId: row.id, tokenIndex: tokenIdx });
@@ -313,6 +330,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (editAudioMode) {
+                  onOpenAudioInspector({
+                    scope: 'syllable',
+                    focusKey: `syllable:${toCustomAudioId('syllable', lesson.title.trim())}`,
+                  });
+                  return;
+                }
                 const titleAudio = getSyllableAudio(lesson.title);
                 if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
                   playSyllableChime(0, true, voiceEnabled);
@@ -588,14 +612,30 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => onOpenAudioInspector('all')}
-              className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-stone-50 text-stone-800 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors flex items-center justify-center gap-2"
-            >
-              <Mic className="w-3.5 h-3.5 text-pink-600" />
-              <span>ពិនិត្យ &amp; កែសំឡេងទាំងអស់</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={editAudioMode}
+                onClick={() => setEditAudioMode((prev) => !prev)}
+                className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                  editAudioMode
+                    ? 'bg-pink-600 border-pink-600 text-white'
+                    : 'bg-white border-stone-200 text-stone-700 hover:border-pink-400 hover:text-pink-700'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                <span>{editAudioMode ? 'កំពុងកែសំឡេង (ចុចតួ)' : 'ចុចពាក្យដើម្បីកែ'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenAudioInspector('all')}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-stone-800 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors flex items-center justify-center gap-1.5"
+              >
+                <Mic className="w-3.5 h-3.5 text-pink-600 shrink-0" />
+                <span>ពិនិត្យសំឡេងទាំងអស់</span>
+              </button>
+            </div>
           </div>
 
           {/* Original Textbook Sample Reference */}

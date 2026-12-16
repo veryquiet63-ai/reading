@@ -1,4 +1,4 @@
-import { AudioMode, CustomAudioKind } from '../types/reading';
+import { AudioMode, ConsonantSeries, CustomAudioKind } from '../types/reading';
 
 let audioContext: AudioContext | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -12,31 +12,76 @@ export const MAX_AUDIO_DATA_URL_LENGTH = 350000;
 const TARGET_SAMPLE_RATE = 16000;
 const MAX_CLIP_SECONDS = 6.5;
 
-const KHMER_VOWEL_SPOKEN: Record<string, string> = {
-  'ា': 'ស្រៈ អា',
-  'ិ': 'ស្រៈ អិ',
-  'ី': 'ស្រៈ អី',
-  'ឹ': 'ស្រៈ អឹ',
-  'ឺ': 'ស្រៈ អឺ',
-  'ុ': 'ស្រៈ អុ',
-  'ូ': 'ស្រៈ អូ',
-  'ួ': 'ស្រៈ អួ',
-  'ើ': 'ស្រៈ អើ',
-  'ឿ': 'ស្រៈ អឿ',
-  'ៀ': 'ស្រៈ អៀ',
-  'េ': 'ស្រៈ អេ',
-  'ែ': 'ស្រៈ អែ',
-  'ៃ': 'ស្រៈ អៃ',
-  'ោ': 'ស្រៈ អោ',
-  'ៅ': 'ស្រៈ អៅ',
-  'ុំ': 'ស្រៈ អុំ',
-  'ំ': 'ស្រៈ អំ',
-  'ាំ': 'ស្រៈ អាំ',
-  'ះ': 'ស្រៈ អះ',
-  'ុះ': 'ស្រៈ អុះ',
-  'េះ': 'ស្រៈ អេះ',
-  'ោះ': 'ស្រៈ អោះ',
+const KHMER_VOWEL_SPOKEN_S1: Record<string, string> = {
+  'ា': 'អា',
+  'ិ': 'អិ',
+  'ី': 'អី',
+  'ឹ': 'អឹ',
+  'ឺ': 'អឺ',
+  'ុ': 'អុ',
+  'ូ': 'អូ',
+  'ួ': 'អួ',
+  'ើ': 'អើ',
+  'ឿ': 'អឿ',
+  'ៀ': 'អៀ',
+  'េ': 'អេ',
+  'ែ': 'អែ',
+  'ៃ': 'អៃ',
+  'ោ': 'អោ',
+  'ៅ': 'អៅ',
+  'ុំ': 'អុំ',
+  'ំ': 'អំ',
+  'ាំ': 'អាំ',
+  'ះ': 'អះ',
+  'ុះ': 'អុះ',
+  'េះ': 'អេះ',
+  'ោះ': 'អោះ',
 };
+
+const KHMER_VOWEL_SPOKEN_S2: Record<string, string> = {
+  'ា': 'អ៊ា',
+  'ិ': 'អ៊ិ',
+  'ី': 'អ៊ី',
+  'ឹ': 'អ៊ឹ',
+  'ឺ': 'អ៊ឺ',
+  'ុ': 'អ៊ុ',
+  'ូ': 'អ៊ូ',
+  'ួ': 'អ៊ួ',
+  'ើ': 'អ៊ើ',
+  'ឿ': 'អ៊ឿ',
+  'ៀ': 'អ៊ៀ',
+  'េ': 'អ៊េ',
+  'ែ': 'អ៊ែ',
+  'ៃ': 'អ៊ៃ',
+  'ោ': 'អ៊ោ',
+  'ៅ': 'អ៊ៅ',
+  'ុំ': 'អ៊ុំ',
+  'ំ': 'អ៊ំ',
+  'ាំ': 'អ៊ាំ',
+  'ះ': 'អ៊ះ',
+  'ុះ': 'អ៊ុះ',
+  'េះ': 'អ៊េះ',
+  'ោះ': 'អ៊ោះ',
+};
+
+export function toVowelAudioStorageKey(
+  vowelChar: string,
+  series: ConsonantSeries = 1
+): string {
+  const clean = vowelChar.trim();
+  return series === 2 ? `s2:${clean}` : clean;
+}
+
+export function getVowelSpokenText(
+  vowelChar: string,
+  series: ConsonantSeries = 1
+): string {
+  const clean = vowelChar.trim();
+  if (series === 2) {
+    return KHMER_VOWEL_SPOKEN_S2[clean] || `អ៊${clean}`;
+  }
+  return KHMER_VOWEL_SPOKEN_S1[clean] || `អ${clean}`;
+}
 
 export function isVoiceModeEnabled(mode: AudioMode): boolean {
   return mode === 'both' || mode === 'voice';
@@ -48,12 +93,16 @@ export function isChimeModeEnabled(mode: AudioMode): boolean {
 
 export function normalizeKhmerForSpeech(
   text: string,
-  kind?: CustomAudioKind
+  kind?: CustomAudioKind,
+  vowelSeries: ConsonantSeries = 1
 ): string {
   const clean = text.trim();
   if (!clean) return '';
-  if (kind === 'vowel' || clean in KHMER_VOWEL_SPOKEN) {
-    return KHMER_VOWEL_SPOKEN[clean] || `ស្រៈ អ${clean}`;
+  if (clean.startsWith('s2:')) {
+    return getVowelSpokenText(clean.slice(3), 2);
+  }
+  if (kind === 'vowel' || clean in KHMER_VOWEL_SPOKEN_S1) {
+    return getVowelSpokenText(clean, vowelSeries);
   }
   return clean;
 }
@@ -336,10 +385,11 @@ export function stopSpeaking(): void {
 function speakViaSynthesis(
   text: string,
   rate = 0.85,
-  kind?: CustomAudioKind
+  kind?: CustomAudioKind,
+  vowelSeries: ConsonantSeries = 1
 ): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  const speakable = normalizeKhmerForSpeech(text, kind);
+  const speakable = normalizeKhmerForSpeech(text, kind, vowelSeries);
   if (!speakable) return;
 
   const voices = ensureSpeechVoicesLoaded();
@@ -410,7 +460,8 @@ export function speakKhmerText(
   enabled = true,
   rate = 0.85,
   customAudioDataUrl?: string,
-  kind?: CustomAudioKind
+  kind?: CustomAudioKind,
+  vowelSeries: ConsonantSeries = 1
 ): void {
   if (!enabled || typeof window === 'undefined') return;
   stopSpeaking();
@@ -421,7 +472,7 @@ export function speakKhmerText(
     if (started) return;
   }
 
-  speakViaSynthesis(text, rate, kind);
+  speakViaSynthesis(text, rate, kind, vowelSeries);
 }
 
 export function getSupportedAudioMimeType(): string | undefined {

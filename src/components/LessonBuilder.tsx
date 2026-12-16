@@ -12,6 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AudioInspectorLaunch,
+  AudioInspectorScope,
   PictureId,
   ReadingLesson,
   VocabCategory,
@@ -43,7 +45,7 @@ interface LessonBuilderProps {
   onResetBuiltInVocabItem: (id: string) => void;
   onRestoreAllDefaults: () => void;
   onCreateLesson: (lesson: ReadingLesson) => void;
-  onOpenAudioInspector: (scope?: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel') => void;
+  onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
 }
 
 const PRESET_SUBJECTS = ['ខា', 'កិ', 'ចា', 'កា', 'តា', 'បា', 'មី'];

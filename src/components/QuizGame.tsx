@@ -4,13 +4,22 @@ import {
   BookOpen,
   CheckCircle2,
   HelpCircle,
+  Mic,
   RotateCcw,
   Shuffle,
   Star,
   Volume2,
 } from 'lucide-react';
 import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
-import { PictureId, ReadingLesson, VocabItem, CustomAudioItem, AudioMode } from '../types/reading';
+import {
+  AudioInspectorLaunch,
+  AudioInspectorScope,
+  AudioMode,
+  CustomAudioItem,
+  PictureId,
+  ReadingLesson,
+  VocabItem,
+} from '../types/reading';
 import {
   isChimeModeEnabled,
   isVoiceModeEnabled,
@@ -36,6 +45,7 @@ interface QuizGameProps {
   onToggleBgMusic: () => void;
   totalStars: number;
   onEarnStar: () => void;
+  onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
 }
 
 type QuizType = 'find-picture' | 'find-word' | 'mixed';
@@ -127,6 +137,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   onToggleBgMusic,
   totalStars,
   onEarnStar,
+  onOpenAudioInspector,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -344,7 +355,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           })}
         </div>
 
-        <div className="pt-2.5 border-t border-stone-100">
+        <div className="pt-2.5 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
           <AudioModeControl
             compact
             audioMode={audioMode}
@@ -352,6 +363,20 @@ export const QuizGame: React.FC<QuizGameProps> = ({
             bgMusicEnabled={bgMusicEnabled}
             onToggleBgMusic={onToggleBgMusic}
           />
+          <button
+            type="button"
+            onClick={() =>
+              onOpenAudioInspector(
+                targetVocab
+                  ? { scope: 'word', focusKey: `word:${targetVocab.id}` }
+                  : 'all'
+              )
+            }
+            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Mic className="w-3.5 h-3.5 text-pink-600" />
+            <span>កែសំឡេង</span>
+          </button>
         </div>
       </div>
 

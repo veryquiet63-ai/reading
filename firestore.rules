@@ -100,7 +100,7 @@ service cloud.firestore {
 
     function isValidCustomVocab(data, userId) {
       return data.keys().hasAll(['ownerId', 'word', 'readingHint', 'category', 'imageDataUrl', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'word', 'readingHint', 'category', 'imageDataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'word', 'readingHint', 'category', 'imageDataUrl', 'audioDataUrl', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
@@ -108,6 +108,20 @@ service cloud.firestore {
         && data.readingHint is string && data.readingHint.size() <= 120
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
         && data.imageDataUrl is string && data.imageDataUrl.size() <= 250000
+        && (!('audioDataUrl' in data) || (data.audioDataUrl is string && data.audioDataUrl.size() <= 350000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomAudio(data, userId) {
+      return data.keys().hasAll(['ownerId', 'kind', 'text', 'audioDataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'kind', 'text', 'audioDataUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.kind in ['syllable', 'consonant', 'vowel']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 60
+        && data.audioDataUrl is string && data.audioDataUrl.size() >= 1 && data.audioDataUrl.size() <= 350000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -213,10 +227,34 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['word', 'readingHint', 'category', 'imageDataUrl', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['word', 'readingHint', 'category', 'imageDataUrl', 'audioDataUrl', 'updatedAt'])
           && isApprovedUser(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(vocabId) && isOwner(userId) && isApprovedUser(userId);
+      }
+
+      match /customAudio/{audioId} {
+        allow get: if isValidId(userId) && isValidId(audioId) && isOwner(userId) && isApprovedUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId);
+        allow create: if isValidId(userId)
+          && isValidId(audioId)
+          && isOwner(userId)
+          && isValidCustomAudio(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(audioId)
+          && isOwner(userId)
+          && isValidCustomAudio(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'text', 'audioDataUrl', 'updatedAt'])
+          && isApprovedUser(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId) && isValidId(audioId) && isOwner(userId) && isApprovedUser(userId);
       }
     }
   }

@@ -16,6 +16,8 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccessRequest,
   AccessStatus,
+  CustomAudioItem,
+  CustomAudioKind,
   ReadingLesson,
   VocabCategory,
   VocabItem,
@@ -192,6 +194,7 @@ export interface CloudUserBundle {
   totalStars: number;
   customLessons: ReadingLesson[];
   customVocab: VocabItem[];
+  customAudio: CustomAudioItem[];
 }
 
 export async function ensureAndLoadCloudUser(
@@ -283,13 +286,44 @@ export async function ensureAndLoadCloudUser(
           typeof data.imageDataUrl === 'string' && data.imageDataUrl.length > 0
             ? data.imageDataUrl
             : undefined,
+        audioDataUrl:
+          typeof data.audioDataUrl === 'string' && data.audioDataUrl.length > 0
+            ? data.audioDataUrl
+            : undefined,
       };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, vocabPath);
   }
 
-  // Merge any local-only custom lessons/vocab created before signing in
+  // Load customAudio subcollection (bounded query with ownerId filter)
+  const audioPath = `users/${uid}/customAudio`;
+  let cloudAudio: CustomAudioItem[] = [];
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'customAudio'),
+      where('ownerId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    cloudAudio = snap.docs
+      .map((d) => {
+        const data = d.data();
+        const kind: CustomAudioKind =
+          data.kind === 'consonant' || data.kind === 'vowel' ? data.kind : 'syllable';
+        return {
+          id: d.id,
+          kind,
+          text: String(data.text || ''),
+          audioDataUrl: String(data.audioDataUrl || ''),
+        };
+      })
+      .filter((item) => item.text.length > 0 && item.audioDataUrl.length > 0);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, audioPath);
+  }
+
+  // Merge any local-only custom lessons/vocab/audio created before signing in
   const cloudLessonIds = new Set(cloudLessons.map((l) => l.id));
   for (const localLesson of localFallback.customLessons) {
     if (!cloudLessonIds.has(localLesson.id)) {
@@ -306,12 +340,21 @@ export async function ensureAndLoadCloudUser(
     }
   }
 
+  const cloudAudioIds = new Set(cloudAudio.map((a) => a.id));
+  for (const localAudio of localFallback.customAudio) {
+    if (!cloudAudioIds.has(localAudio.id)) {
+      await saveCustomAudioDoc(uid, localAudio);
+      cloudAudio.push(localAudio);
+    }
+  }
+
   return {
     completedRowIds,
     hiddenVocabIds,
     totalStars,
     customLessons: cloudLessons,
     customVocab: cloudVocab,
+    customAudio: cloudAudio,
   };
 }
 
@@ -396,6 +439,7 @@ export async function saveCustomVocabDoc(
     readingHint: (item.readingHint || '').slice(0, 120),
     category: item.category.slice(0, 40),
     imageDataUrl: (item.imageDataUrl || '').slice(0, 250000),
+    audioDataUrl: (item.audioDataUrl || '').slice(0, 350000),
   };
 
   try {
@@ -429,3 +473,48 @@ export async function deleteCustomVocabDoc(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function saveCustomAudioDoc(
+  uid: string,
+  item: CustomAudioItem
+): Promise<void> {
+  const path = `users/${uid}/customAudio/${item.id}`;
+  const docRef = doc(db, 'users', uid, 'customAudio', item.id);
+  const payload = {
+    kind: item.kind,
+    text: item.text.slice(0, 60),
+    audioDataUrl: item.audioDataUrl.slice(0, 350000),
+  };
+
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomAudioDoc(
+  uid: string,
+  audioId: string
+): Promise<void> {
+  const path = `users/${uid}/customAudio/${audioId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'customAudio', audioId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

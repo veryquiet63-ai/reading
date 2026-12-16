@@ -1,19 +1,31 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus, Volume2 } from 'lucide-react';
+import { BookOpen, Mic, Plus, Volume2 } from 'lucide-react';
 import {
   ALL_CONSONANTS,
   ALL_VOWELS,
 } from '../data/khmerLessons';
-import { playRevealChime, playSyllableChime, speakKhmerText } from '../utils/audio';
+import { CustomAudioItem } from '../types/reading';
+import {
+  playRevealChime,
+  playSyllableChime,
+  speakKhmerText,
+  toCustomAudioId,
+} from '../utils/audio';
 
 interface SyllableBlenderProps {
   soundEnabled: boolean;
+  customAudioMap: Record<string, CustomAudioItem>;
+  onOpenAudioInspector: (scope?: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel') => void;
 }
 
 type SeriesFilter = 'all' | '1' | '2';
 type ChartScope = 'core' | 'all';
 
-export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }) => {
+export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
+  soundEnabled,
+  customAudioMap,
+  onOpenAudioInspector,
+}) => {
   const [selectedConsonant, setSelectedConsonant] = useState('ក');
   const [selectedVowel, setSelectedVowel] = useState('ា');
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('all');
@@ -46,15 +58,24 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
   const selectedConsonantInfo = ALL_CONSONANTS.find((c) => c.char === selectedConsonant);
   const selectedVowelInfo = ALL_VOWELS.find((v) => v.char === selectedVowel);
 
+  const getCustomAudio = (
+    kind: 'syllable' | 'consonant' | 'vowel',
+    text: string
+  ): string | undefined => customAudioMap[toCustomAudioId(kind, text)]?.audioDataUrl;
+
   const triggerBlend = (consonant: string, vowel: string) => {
+    const syllable = `${consonant}${vowel}`;
     setSelectedConsonant(consonant);
     setSelectedVowel(vowel);
     setTableConsonantChars((prev) =>
       prev.includes(consonant) ? prev : [consonant, ...prev.slice(0, 3)]
     );
     setPulseResult(true);
-    playRevealChime(soundEnabled);
-    speakKhmerText(`${consonant}${vowel}`, soundEnabled);
+    const customAudio = getCustomAudio('syllable', syllable);
+    if (!customAudio) {
+      playRevealChime(soundEnabled);
+    }
+    speakKhmerText(syllable, soundEnabled, 0.85, customAudio);
     window.setTimeout(() => setPulseResult(false), 320);
   };
 
@@ -73,22 +94,35 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
                 ចុចជ្រើសរើសព្យញ្ជនៈ (ពណ៌ខៀវ) រួចផ្គុំជាមួយស្រៈ (ពណ៌ស្វាយ)
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => triggerBlend(selectedConsonant, selectedVowel)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-xs sm:text-sm font-semibold hover:bg-amber-400 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Volume2 className="w-4 h-4" />
-              <span>អានព្យាង្គនេះ</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenAudioInspector('consonant')}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5 text-pink-600" />
+                <span>ពិនិត្យ &amp; កែសំឡេង</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerBlend(selectedConsonant, selectedVowel)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-xs sm:text-sm font-semibold hover:bg-amber-400 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>អានព្យាង្គនេះ</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-5 py-6 bg-stone-50/70 border border-stone-200/80 rounded-2xl px-3 sm:px-5">
             <button
               type="button"
               onClick={() => {
-                playSyllableChime(0, soundEnabled);
-                speakKhmerText(selectedConsonant, soundEnabled);
+                const customAudio = getCustomAudio('consonant', selectedConsonant);
+                if (!customAudio) {
+                  playSyllableChime(0, soundEnabled);
+                }
+                speakKhmerText(selectedConsonant, soundEnabled, 0.85, customAudio);
               }}
               className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-blue-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#1D4ED8] hover:border-blue-400 transition-transform active:scale-95"
               title="ព្យញ្ជនៈ"
@@ -101,8 +135,11 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({ soundEnabled }
             <button
               type="button"
               onClick={() => {
-                playSyllableChime(2, soundEnabled);
-                speakKhmerText(selectedVowel, soundEnabled);
+                const customAudio = getCustomAudio('vowel', selectedVowel);
+                if (!customAudio) {
+                  playSyllableChime(2, soundEnabled);
+                }
+                speakKhmerText(selectedVowel, soundEnabled, 0.85, customAudio);
               }}
               className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white border-2 border-purple-200 flex items-center justify-center font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#7E22CE] hover:border-purple-400 transition-transform active:scale-95"
               title={selectedVowelInfo?.name || 'ស្រៈ'}

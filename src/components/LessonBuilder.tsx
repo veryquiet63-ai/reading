@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  Volume2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import { playSuccessFanfare } from '../utils/audio';
 import { compressImageToDataUrl } from '../utils/imageImport';
 import { PictureIllustration } from './PictureIllustration';
 import { PromptImageStudio } from './PromptImageStudio';
+import { VoiceRecorderControl } from './VoiceRecorderControl';
 
 interface LessonBuilderProps {
   soundEnabled: boolean;
@@ -32,6 +34,7 @@ interface LessonBuilderProps {
       word: string;
       category: VocabCategory;
       imageDataUrl: string;
+      audioDataUrl?: string;
       replaceExistingId?: string;
     }[]
   ) => void;
@@ -40,6 +43,7 @@ interface LessonBuilderProps {
   onResetBuiltInVocabItem: (id: string) => void;
   onRestoreAllDefaults: () => void;
   onCreateLesson: (lesson: ReadingLesson) => void;
+  onOpenAudioInspector: (scope?: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel') => void;
 }
 
 const PRESET_SUBJECTS = ['ខា', 'កិ', 'ចា', 'កា', 'តា', 'បា', 'មី'];
@@ -66,6 +70,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   onResetBuiltInVocabItem,
   onRestoreAllDefaults,
   onCreateLesson,
+  onOpenAudioInspector,
 }) => {
   const [subject, setSubject] = useState('ចា');
   const [verb, setVerb] = useState('ឆា');
@@ -305,7 +310,16 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
               }`}
             >
               <Pencil className="w-3.5 h-3.5" />
-              <span>{manageMode ? 'បិទការកែសម្រួល' : 'កែសម្រួល / លុបរូប'}</span>
+              <span>{manageMode ? 'បិទការកែសម្រួល' : 'កែរូប / ថតសំឡេង'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenAudioInspector('all')}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-stone-200 bg-white text-stone-700 hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-pink-600" />
+              <span>ពិនិត្យសំឡេងទាំងអស់</span>
             </button>
 
             {hasModifiedDefaults && (
@@ -451,20 +465,37 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                       <span>ប្ដូររូបភាពថ្មី</span>
                     </button>
 
-                    {builtInIds.has(editingItem.id) && editingItem.imageDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onResetBuiltInVocabItem(editingItem.id);
-                          setEditingItem(null);
-                          setNoticeMsg('បានស្ដាររូបដើមឡើងវិញ!');
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-800 hover:bg-amber-50 inline-flex items-center gap-1.5"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>ប្រើរូបគំនូរដើមវិញ</span>
-                      </button>
-                    )}
+                    {builtInIds.has(editingItem.id) &&
+                      (editingItem.imageDataUrl || editingItem.audioDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onResetBuiltInVocabItem(editingItem.id);
+                            setEditingItem(null);
+                            setNoticeMsg('បានស្ដាររូប និងសំឡេងដើមឡើងវិញ!');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-800 hover:bg-amber-50 inline-flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>ប្រើរូប និងសំឡេងដើមវិញ</span>
+                        </button>
+                      )}
+                  </div>
+
+                  {/* Voice Recording & Editing Section */}
+                  <div className="pt-2.5 border-t border-stone-200 space-y-1.5">
+                    <span className="block text-xs font-bold text-stone-700">
+                      សំឡេងអានពាក្យ និង រូបភាព ({editingItem.word || '...'})
+                    </span>
+                    <VoiceRecorderControl
+                      wordLabel={editingItem.word}
+                      audioDataUrl={editingItem.audioDataUrl}
+                      onChange={(nextAudio) =>
+                        setEditingItem((prev) =>
+                          prev ? { ...prev, audioDataUrl: nextAudio } : null
+                        )
+                      }
+                    />
                   </div>
                 </div>
               </div>
@@ -539,8 +570,14 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                         alt={item.word}
                         className="w-14 h-14"
                       />
-                      <span className="font-khmer-textbook text-sm font-bold text-stone-800 truncate max-w-full">
-                        {item.word}
+                      <span className="font-khmer-textbook text-sm font-bold text-stone-800 truncate max-w-full inline-flex items-center gap-1">
+                        <span className="truncate">{item.word}</span>
+                        {item.audioDataUrl && (
+                          <Volume2
+                            className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                            aria-label="មានសំឡេងថតផ្ទាល់"
+                          />
+                        )}
                       </span>
                     </button>
 

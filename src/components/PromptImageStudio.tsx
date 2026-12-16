@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Copy,
   Download,
   FileText,
   ImagePlus,
+  RefreshCw,
   Trash2,
   Upload,
   Wand2,
@@ -14,19 +16,24 @@ import { PROMPT_PRESET_PACKS } from '../data/khmerLessons';
 import { PromptStyleId, VocabCategory, VocabItem } from '../types/reading';
 import {
   compressImageToDataUrl,
+  containsKhmerText,
   generateBatchPromptText,
-  guessWordFromFilename,
+  inferCategoryForWord,
+  matchImportMetadataFromFilename,
   parseWordLines,
   serializeWordLines,
 } from '../utils/imageImport';
+import { VoiceRecorderControl } from './VoiceRecorderControl';
 
-interface PendingImportItem {
+export interface PendingImportItem {
   tempId: string;
   filename: string;
   word: string;
   category: VocabCategory;
   imageDataUrl: string;
+  audioDataUrl?: string;
   replaceExistingId?: string;
+  needsConfirmation?: boolean;
 }
 
 interface PromptImageStudioProps {
@@ -67,7 +74,9 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const [importError, setImportError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+  const [replacingTempId, setReplacingTempId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const parsedEntries = useMemo(() => parseWordLines(wordsInput), [wordsInput]);
   const generatedPrompt = useMemo(
@@ -75,13 +84,47 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
     [parsedEntries, promptStyle, promptFormat]
   );
 
+  // Unique Khmer word suggestions from existing vocab + active prompt pack + preset packs
+  const wordSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { word: string; label: string; category: VocabCategory }[] = [];
+
+    const addOption = (word: string, label: string, category: VocabCategory) => {
+      const clean = word.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ word: clean, label, category });
+    };
+
+    parsedEntries.forEach((e) => {
+      addOption(
+        e.word,
+        e.englishHint && e.englishHint !== e.word ? `${e.word} (${e.englishHint})` : e.word,
+        inferCategoryForWord(e.word, existingVocab)
+      );
+    });
+    existingVocab.forEach((v) => {
+      addOption(v.word, `${v.word} · ${v.category}`, v.category);
+    });
+    PROMPT_PRESET_PACKS.forEach((pack) => {
+      pack.entries.forEach((e) => {
+        addOption(
+          e.word,
+          `${e.word} (${e.englishHint})`,
+          inferCategoryForWord(e.word, existingVocab)
+        );
+      });
+    });
+
+    return list;
+  }, [existingVocab, parsedEntries]);
+
   const handleCopyPrompt = async () => {
     try {
       await navigator.clipboard.writeText(generatedPrompt);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback copy via temporary textarea
       const el = document.createElement('textarea');
       el.value = generatedPrompt;
       document.body.appendChild(el);
@@ -105,10 +148,9 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const matchExistingByWord = (word: string): string | undefined => {
+  const matchExistingByWord = (word: string): VocabItem | undefined => {
     const clean = word.trim();
-    const match = existingVocab.find((v) => v.word.trim() === clean);
-    return match?.id;
+    return existingVocab.find((v) => v.word.trim() === clean);
   };
 
   const processSelectedFiles = async (files: FileList | File[]) => {
@@ -126,21 +168,35 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
         a.name.localeCompare(b.name, undefined, { numeric: true })
       );
 
+      const allowPositionalFallback =
+        parsedEntries.length > 0 && sorted.length === parsedEntries.length && pendingItems.length === 0;
+
       const newItems: PendingImportItem[] = [];
       for (let i = 0; i < sorted.length; i++) {
         const file = sorted[i];
         const dataUrl = await compressImageToDataUrl(file, 320);
         const startOffset = pendingItems.length + i;
-        const pairedWord =
-          parsedEntries[startOffset]?.word || guessWordFromFilename(file.name);
+
+        const match = matchImportMetadataFromFilename(
+          file.name,
+          existingVocab,
+          parsedEntries,
+          startOffset,
+          allowPositionalFallback
+        );
+        const existingItem = match.replaceExistingId
+          ? existingVocab.find((v) => v.id === match.replaceExistingId)
+          : matchExistingByWord(match.word);
 
         newItems.push({
           tempId: `pending-${Date.now()}-${i}`,
           filename: file.name,
-          word: pairedWord,
-          category: 'ផ្សេងៗ',
+          word: match.word,
+          category: match.category,
           imageDataUrl: dataUrl,
-          replaceExistingId: matchExistingByWord(pairedWord),
+          audioDataUrl: existingItem?.audioDataUrl,
+          replaceExistingId: existingItem?.id,
+          needsConfirmation: !match.matchedConfidently || !containsKhmerText(match.word),
         });
       }
 
@@ -152,35 +208,88 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
     }
   };
 
+  const handleReplaceSingleImage = async (file: File) => {
+    if (!replacingTempId || !file.type.startsWith('image/')) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 320);
+      setPendingItems((prev) =>
+        prev.map((item) =>
+          item.tempId === replacingTempId
+            ? { ...item, imageDataUrl: dataUrl, filename: file.name }
+            : item
+        )
+      );
+      setImportError('');
+    } catch {
+      setImportError('មិនអាចប្ដូររូបភាពនេះបានទេ សូមជ្រើសរើសរូបភាពផ្សេង។');
+    } finally {
+      setReplacingTempId(null);
+    }
+  };
+
+  const updateItemWord = (tempId: string, nextWord: string) => {
+    const existing = matchExistingByWord(nextWord);
+    const inferredCat = inferCategoryForWord(nextWord, existingVocab);
+    setPendingItems((prev) =>
+      prev.map((p) =>
+        p.tempId === tempId
+          ? {
+              ...p,
+              word: nextWord,
+              category: existing?.category || (inferredCat !== 'ផ្សេងៗ' ? inferredCat : p.category),
+              replaceExistingId: existing?.id,
+              audioDataUrl: p.audioDataUrl ?? existing?.audioDataUrl,
+              needsConfirmation: !nextWord.trim(),
+            }
+          : p
+      )
+    );
+  };
+
   const handleApplyPromptOrderWords = () => {
     if (parsedEntries.length === 0 || pendingItems.length === 0) return;
     setPendingItems((prev) =>
       prev.map((item, idx) => {
         const matched = parsedEntries[idx]?.word;
         if (!matched) return item;
+        const existing = matchExistingByWord(matched);
         return {
           ...item,
           word: matched,
-          replaceExistingId: matchExistingByWord(matched),
+          category: inferCategoryForWord(matched, existingVocab),
+          replaceExistingId: existing?.id,
+          audioDataUrl: item.audioDataUrl ?? existing?.audioDataUrl,
+          needsConfirmation: false,
         };
       })
     );
   };
 
   const handleConfirmImport = () => {
-    const valid = pendingItems.filter((item) => item.word.trim().length > 0);
-    if (valid.length === 0) {
-      setImportError('សូមបញ្ចូលពាក្យខ្មែរសម្រាប់រូបភាពយ៉ាងតិច ១ ។');
+    const invalidCount = pendingItems.filter((item) => !item.word.trim()).length;
+    if (pendingItems.length === 0) {
+      setImportError('សូមជ្រើសរើសរូបភាពយ៉ាងតិច ១ មុនពេលនាំចូល។');
       return;
     }
-    onImportComplete(valid);
+    if (invalidCount > 0) {
+      setImportError(
+        `មានរូបភាពចំនួន ${invalidCount} មិនទាន់មានពាក្យខ្មែរ — សូមបញ្ចូល ឬជ្រើសពាក្យឱ្យត្រូវតាមរូបភាពជាមុនសិន។`
+      );
+      return;
+    }
+    setImportError('');
+    onImportComplete(pendingItems);
   };
 
+  const unconfirmedCount = pendingItems.filter(
+    (item) => !item.word.trim() || item.needsConfirmation
+  ).length;
+
   return (
-    <div className="bg-stone-50/80 border border-stone-200 rounded-2xl p-5 sm:p-6 space-y-5">
+    <div className="bg-stone-50/80 border border-stone-200 rounded-2xl p-4 sm:p-6 space-y-5">
       {/* Studio Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4">
-        <div className="flex items-center gap-1 p-1 bg-white border border-stone-200 rounded-xl">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-stone-200 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab('export')}
@@ -203,7 +312,7 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
             }`}
           >
             <ImagePlus className="w-3.5 h-3.5" />
-            <span>២. នាំចូលរូបភាពមកវិញ ({pendingItems.length})</span>
+            <span>២. នាំចូលរូប &amp; សំឡេង ({pendingItems.length})</span>
           </button>
         </div>
 
@@ -372,7 +481,7 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
               />
               <div className="flex items-center justify-between pt-1">
                 <span className="text-xs text-stone-500">
-                  បន្ទាប់ពី AI បង្កើតរូបរួច សូមចូល Tab ទី ២ ដើម្បីនាំចូល
+                  បន្ទាប់ពី AI បង្កើតរូបរួច សូមចូល Tab ទី ២ ដើម្បីនាំចូល និង ថតសំឡេង
                 </span>
                 <button
                   type="button"
@@ -387,6 +496,21 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
         </div>
       ) : (
         <div className="space-y-5">
+          {/* Hidden single-image replacer input */}
+          <input
+            ref={replaceImageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                handleReplaceSingleImage(file);
+                e.target.value = '';
+              }
+            }}
+          />
+
           {/* Multi-file Dropzone */}
           <div
             onDragOver={(e) => {
@@ -401,7 +525,7 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
                 processSelectedFiles(e.dataTransfer.files);
               }
             }}
-            className={`border-2 border-dashed rounded-2xl p-6 text-center transition-colors bg-white ${
+            className={`border-2 border-dashed rounded-2xl p-5 sm:p-6 text-center transition-colors bg-white ${
               isDragging
                 ? 'border-pink-500 bg-pink-50/40'
                 : 'border-stone-300 hover:border-pink-400'
@@ -429,7 +553,7 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
                   ទាញដាក់ ឬ ជ្រើសរើសរូបភាពដូចពិតៗច្រើនរូបព្រមគ្នា
                 </p>
                 <p className="text-xs text-stone-500">
-                  គាំទ្រ JPG, PNG, WebP · ប្រព័ន្ធនឹងបង្រួមទំហំឱ្យស្អាតនិងលឿនដោយស្វ័យប្រវត្តិ
+                  គាំទ្រ JPG, PNG, WebP · ពិនិត្យផ្គូផ្គងពាក្យ និង ថត/កែសំឡេងឱ្យត្រូវតាមរូបភាពមុនពេលនាំចូល
                 </p>
               </div>
               <button
@@ -444,24 +568,35 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
           </div>
 
           {importError && (
-            <p className="text-xs font-semibold text-rose-600">{importError}</p>
+            <div className="flex items-start gap-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{importError}</span>
+            </div>
           )}
 
-          {/* Pending Import Review Grid */}
+          {/* Pending Import Review List */}
           {pendingItems.length > 0 && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-stone-800 tabular-nums">
-                  ពិនិត្យ និង កែសម្រួលពាក្យខ្មែរ ({pendingItems.length} រូប)
-                </span>
-                <div className="flex items-center gap-2">
+                <div className="space-y-0.5">
+                  <span className="block text-xs font-bold text-stone-800 tabular-nums">
+                    ពិនិត្យរូបភាព ផ្គូផ្គងពាក្យខ្មែរ និង ថតសំឡេងមុននាំចូល ({pendingItems.length} រូប)
+                  </span>
+                  {unconfirmedCount > 0 && (
+                    <span className="block text-[11px] font-semibold text-amber-700">
+                      មាន {unconfirmedCount} រូបភាពសូមពិនិត្យឬជ្រើសពាក្យខ្មែរឱ្យត្រូវតាមរូប
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   {parsedEntries.length > 0 && (
                     <button
                       type="button"
                       onClick={handleApplyPromptOrderWords}
                       className="px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-xs font-semibold text-stone-700 hover:border-pink-400 hover:text-pink-700 transition-colors whitespace-nowrap"
                     >
-                      ផ្គូផ្គងតាមលំដាប់ពាក្យ Prompt
+                      ផ្គូផ្គងតាមលំដាប់ Prompt
                     </button>
                   )}
                   <button
@@ -474,106 +609,172 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[380px] overflow-y-auto pr-1">
-                {pendingItems.map((item, idx) => (
-                  <div
-                    key={item.tempId}
-                    className="bg-white border border-stone-200 rounded-xl p-3 flex items-center gap-3"
-                  >
-                    <img
-                      src={item.imageDataUrl}
-                      alt={item.word}
-                      referrerPolicy="no-referrer"
-                      className="w-16 h-16 rounded-lg object-contain border border-stone-100 bg-white shrink-0"
-                    />
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-stone-400 tabular-nums">
-                          #{idx + 1}
-                        </span>
-                        <input
-                          type="text"
-                          value={item.word}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const replaceId = matchExistingByWord(val);
+              <div className="space-y-3 md:max-h-[560px] md:overflow-y-auto md:pr-1">
+                {pendingItems.map((item, idx) => {
+                  const existingMatch = matchExistingByWord(item.word);
+                  const needsAttention = !item.word.trim() || item.needsConfirmation;
+
+                  return (
+                    <div
+                      key={item.tempId}
+                      className={`bg-white border rounded-xl p-3.5 space-y-3 ${
+                        needsAttention ? 'border-amber-300 bg-amber-50/20' : 'border-stone-200'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row items-start gap-3">
+                        {/* Image Thumbnail + Replace Button */}
+                        <div className="flex sm:flex-col items-center gap-2.5 sm:gap-1.5 shrink-0 w-full sm:w-auto justify-between sm:justify-start">
+                          <img
+                            src={item.imageDataUrl}
+                            alt={item.word || item.filename}
+                            referrerPolicy="no-referrer"
+                            className="w-20 h-20 rounded-xl object-contain border border-stone-200 bg-white p-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplacingTempId(item.tempId);
+                              replaceImageInputRef.current?.click();
+                            }}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>ប្ដូររូប</span>
+                          </button>
+                        </div>
+
+                        {/* Word Matching, Quick Picker, Category */}
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500">
+                            <span className="truncate font-medium">
+                              #{idx + 1} · {item.filename}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingItems((prev) =>
+                                  prev.filter((p) => p.tempId !== item.tempId)
+                                )
+                              }
+                              className="p-1 text-stone-400 hover:text-rose-600 transition-colors shrink-0"
+                              aria-label="ដករូបភាពចេញ"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={item.word}
+                              onChange={(e) => updateItemWord(item.tempId, e.target.value)}
+                              placeholder="វាយពាក្យខ្មែរឱ្យត្រូវតាមរូប..."
+                              className={`w-full px-2.5 py-1.5 rounded-lg border font-khmer-textbook text-sm font-bold text-stone-900 focus:outline-none focus:border-pink-500 ${
+                                !item.word.trim()
+                                  ? 'border-rose-300 bg-rose-50/40'
+                                  : 'border-stone-300 bg-white'
+                              }`}
+                            />
+
+                            <select
+                              aria-label="ជ្រើសពាក្យខ្មែរពីបញ្ជី"
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  updateItemWord(item.tempId, e.target.value);
+                                }
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 bg-stone-50 text-xs font-semibold text-stone-700 focus:outline-none focus:border-pink-500"
+                            >
+                              <option value="">ជ្រើសពាក្យគំរូឱ្យត្រូវតាមរូប...</option>
+                              {wordSuggestions.map((opt) => (
+                                <option key={opt.word} value={opt.word}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <select
+                              value={item.category}
+                              onChange={(e) => {
+                                const cat = e.target.value as VocabCategory;
+                                setPendingItems((prev) =>
+                                  prev.map((p) =>
+                                    p.tempId === item.tempId ? { ...p, category: cat } : p
+                                  )
+                                );
+                              }}
+                              className="text-xs border border-stone-200 rounded-md px-2 py-1 text-stone-700 bg-stone-50"
+                            >
+                              {CATEGORIES.map((c) => (
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
+                              ))}
+                            </select>
+
+                            {existingMatch && (
+                              <label className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(item.replaceExistingId)}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setPendingItems((prev) =>
+                                      prev.map((p) =>
+                                        p.tempId === item.tempId
+                                          ? {
+                                              ...p,
+                                              replaceExistingId: checked
+                                                ? existingMatch.id
+                                                : undefined,
+                                            }
+                                          : p
+                                      )
+                                    );
+                                  }}
+                                />
+                                <span>ជំនួសរូបដើម ({existingMatch.word})</span>
+                              </label>
+                            )}
+                          </div>
+
+                          {needsAttention && (
+                            <p className="text-[11px] font-semibold text-amber-700">
+                              សូមពិនិត្យ និងបញ្ជាក់ពាក្យខ្មែរឱ្យត្រូវតាមរូបភាពខាងឆ្វេង
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Pre-import Voice Recording & Editing */}
+                      <div className="pt-2.5 border-t border-stone-100">
+                        <VoiceRecorderControl
+                          compact
+                          wordLabel={item.word || 'រូបភាពនេះ'}
+                          audioDataUrl={item.audioDataUrl}
+                          onChange={(nextAudio) => {
                             setPendingItems((prev) =>
                               prev.map((p) =>
                                 p.tempId === item.tempId
-                                  ? { ...p, word: val, replaceExistingId: replaceId }
+                                  ? { ...p, audioDataUrl: nextAudio }
                                   : p
                               )
                             );
                           }}
-                          placeholder="វាយពាក្យខ្មែរ..."
-                          className="w-full px-2.5 py-1 rounded-lg border border-stone-300 font-khmer-textbook text-sm font-bold text-stone-900 focus:outline-none focus:border-pink-500"
                         />
                       </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <select
-                          value={item.category}
-                          onChange={(e) => {
-                            const cat = e.target.value as VocabCategory;
-                            setPendingItems((prev) =>
-                              prev.map((p) =>
-                                p.tempId === item.tempId ? { ...p, category: cat } : p
-                              )
-                            );
-                          }}
-                          className="text-xs border border-stone-200 rounded-md px-2 py-1 text-stone-600 bg-stone-50"
-                        >
-                          {CATEGORIES.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-
-                        {item.replaceExistingId && (
-                          <label className="inline-flex items-center gap-1 text-xs text-emerald-700 font-medium cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(item.replaceExistingId)}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setPendingItems((prev) =>
-                                  prev.map((p) =>
-                                    p.tempId === item.tempId
-                                      ? {
-                                          ...p,
-                                          replaceExistingId: checked
-                                            ? matchExistingByWord(p.word)
-                                            : undefined,
-                                        }
-                                      : p
-                                  )
-                                );
-                              }}
-                            />
-                            <span>ជំនួសរូបដើម</span>
-                          </label>
-                        )}
-                      </div>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPendingItems((prev) =>
-                          prev.filter((p) => p.tempId !== item.tempId)
-                        )
-                      }
-                      className="p-1.5 text-stone-400 hover:text-rose-600 transition-colors"
-                      aria-label="ដកចេញ"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
-              <div className="flex justify-end pt-2 border-t border-stone-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-stone-200">
+                <span className="text-xs text-stone-500">
+                  រូបភាព និង សំឡេងដែលបានថត នឹងត្រូវរក្សាទុកជាមួយពាក្យនីមួយៗ
+                </span>
                 <button
                   type="button"
                   onClick={handleConfirmImport}

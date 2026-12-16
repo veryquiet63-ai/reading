@@ -28,6 +28,7 @@ export interface VocabItem {
   readingHint: string;
   category: VocabCategory;
   imageDataUrl?: string;
+  audioDataUrl?: string;
 }
 
 export interface ReadingRow {
@@ -65,6 +66,15 @@ export type PromptStyleId = 'realistic_photo' | 'realistic_3d' | 'storybook_art'
 export interface PromptWordEntry {
   word: string;
   englishHint: string;
+}
+
+export type CustomAudioKind = 'syllable' | 'consonant' | 'vowel';
+
+export interface CustomAudioItem {
+  id: string;
+  kind: CustomAudioKind;
+  text: string;
+  audioDataUrl: string;
 }
 
 export type AccessStatus = 'pending' | 'approved' | 'rejected';

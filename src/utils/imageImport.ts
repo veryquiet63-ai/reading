@@ -1,4 +1,5 @@
-import { PromptStyleId, PromptWordEntry } from '../types/reading';
+import { PROMPT_PRESET_PACKS } from '../data/khmerLessons';
+import { PromptStyleId, PromptWordEntry, VocabCategory, VocabItem } from '../types/reading';
 
 const STYLE_DIRECTIVES: Record<PromptStyleId, string> = {
   realistic_photo:
@@ -8,6 +9,132 @@ const STYLE_DIRECTIVES: Record<PromptStyleId, string> = {
   storybook_art:
     'Highly detailed realistic children textbook illustration, natural lifelike colors and shading, crisp clean outline, isolated centered on a pure white background (#FFFFFF), NO text, NO captions, NO watermarks.',
 };
+
+const HINT_STOP_WORDS = new Set([
+  'fresh',
+  'cute',
+  'white',
+  'yellow',
+  'green',
+  'red',
+  'brown',
+  'orange',
+  'purple',
+  'black',
+  'blue',
+  'golden',
+  'bright',
+  'cozy',
+  'small',
+  'open',
+  'whole',
+  'ripe',
+  'slice',
+  'sliced',
+  'cooked',
+  'friendly',
+  'fluffy',
+  'gentle',
+  'baby',
+  'side',
+  'view',
+  'with',
+  'and',
+  'or',
+  'of',
+  'in',
+  'top',
+  'half',
+  'showing',
+  'bowl',
+  'bunch',
+  'glass',
+  'bottle',
+  'carton',
+  'three',
+  'sitting',
+  'kids',
+  'asian',
+  'land',
+  'sea',
+  'river',
+  'farm',
+  'sweet',
+  'wooden',
+  'colorful',
+  'classic',
+  'compact',
+  'sharp',
+  'leaf',
+  'seeds',
+  'flesh',
+  'stem',
+  'ears',
+  'husks',
+  'chopsticks',
+  'steamed',
+  'baked',
+  'silver',
+  'tabby',
+  'bok',
+  'image',
+  'img',
+  'photo',
+  'picture',
+  'pic',
+  'download',
+  'untitled',
+  'generated',
+  'gemini',
+  'chatgpt',
+]);
+
+const PACK_CATEGORY_HINTS: Record<string, VocabCategory> = {
+  animals: 'សត្វ',
+  everyday: 'វត្ថុ',
+};
+
+const WORD_CATEGORY_OVERRIDES: Record<string, VocabCategory> = {
+  ស្វាយ: 'ផ្លែឈើ',
+  ឪឡឹក: 'ផ្លែឈើ',
+  ម្នាស់: 'ផ្លែឈើ',
+  ក្រូច: 'ផ្លែឈើ',
+  ការ៉ុត: 'បន្លែ',
+  ប៉េងប៉ោះ: 'បន្លែ',
+  ល្ពៅ: 'បន្លែ',
+  ត្រសក់: 'បន្លែ',
+  សៀវភៅ: 'វត្ថុ',
+  ខ្មៅដៃ: 'វត្ថុ',
+  កាបូប: 'វត្ថុ',
+  បាល់: 'វត្ថុ',
+  ឡាន: 'វត្ថុ',
+  កង់: 'វត្ថុ',
+  ផ្ទះ: 'វត្ថុ',
+  ឆ័ត្រ: 'វត្ថុ',
+};
+
+export function containsKhmerText(text: string): boolean {
+  return /[\u1780-\u17FF]/.test(text);
+}
+
+export function inferCategoryForWord(
+  word: string,
+  existingVocab: VocabItem[]
+): VocabCategory {
+  const clean = word.trim();
+  const existing = existingVocab.find((v) => v.word.trim() === clean);
+  if (existing) return existing.category;
+  if (WORD_CATEGORY_OVERRIDES[clean]) return WORD_CATEGORY_OVERRIDES[clean];
+
+  for (const pack of PROMPT_PRESET_PACKS) {
+    if (pack.entries.some((e) => e.word.trim() === clean)) {
+      if (PACK_CATEGORY_HINTS[pack.id]) {
+        return PACK_CATEGORY_HINTS[pack.id];
+      }
+    }
+  }
+  return 'ផ្សេងៗ';
+}
 
 export function parseWordLines(rawText: string): PromptWordEntry[] {
   return rawText
@@ -84,6 +211,183 @@ export function guessWordFromFilename(filename: string): string {
   const base = filename.replace(/\.[^/.]+$/, '');
   const cleaned = base.replace(/^\d+[\s._-]*/, '').replace(/[_-]+/g, ' ').trim();
   return cleaned || 'រូបភាពថ្មី';
+}
+
+export interface FilenameMatchResult {
+  word: string;
+  category: VocabCategory;
+  replaceExistingId?: string;
+  matchedConfidently: boolean;
+}
+
+export function matchImportMetadataFromFilename(
+  filename: string,
+  existingVocab: VocabItem[],
+  parsedEntries: PromptWordEntry[],
+  fallbackIndex: number,
+  allowPositionalFallback: boolean
+): FilenameMatchResult {
+  const baseNoExt = filename.replace(/\.[^/.]+$/, '').trim();
+  const normalizedLower = baseNoExt.toLowerCase();
+  const fileTokens = normalizedLower
+    .split(/[\s._\-()[\]]+/)
+    .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !HINT_STOP_WORDS.has(t));
+
+  // 1. Direct Khmer word match inside filename
+  for (const v of existingVocab) {
+    const w = v.word.trim();
+    if (w && baseNoExt.includes(w)) {
+      return {
+        word: w,
+        category: v.category,
+        replaceExistingId: v.id,
+        matchedConfidently: true,
+      };
+    }
+  }
+  for (const entry of parsedEntries) {
+    const w = entry.word.trim();
+    if (w && baseNoExt.includes(w)) {
+      const existing = existingVocab.find((v) => v.word.trim() === w);
+      return {
+        word: w,
+        category: inferCategoryForWord(w, existingVocab),
+        replaceExistingId: existing?.id,
+        matchedConfidently: true,
+      };
+    }
+  }
+  for (const pack of PROMPT_PRESET_PACKS) {
+    for (const entry of pack.entries) {
+      const w = entry.word.trim();
+      if (w && baseNoExt.includes(w)) {
+        const existing = existingVocab.find((v) => v.word.trim() === w);
+        return {
+          word: w,
+          category: inferCategoryForWord(w, existingVocab),
+          replaceExistingId: existing?.id,
+          matchedConfidently: true,
+        };
+      }
+    }
+  }
+
+  // 2. Match English hint / ID keywords from existingVocab, parsedEntries, and preset packs
+  interface CandidateMatch {
+    word: string;
+    category: VocabCategory;
+    existingId?: string;
+    keywords: string[];
+  }
+  const candidates: CandidateMatch[] = [];
+
+  existingVocab.forEach((v) => {
+    const hintTokens = `${v.id.replace(/[_-]+/g, ' ')} ${v.readingHint}`
+      .toLowerCase()
+      .split(/[\s._\-(),]+/)
+      .filter((t) => t.length >= 3 && !HINT_STOP_WORDS.has(t));
+    candidates.push({
+      word: v.word,
+      category: v.category,
+      existingId: v.id,
+      keywords: hintTokens,
+    });
+  });
+
+  parsedEntries.forEach((entry) => {
+    const hintTokens = entry.englishHint
+      .toLowerCase()
+      .split(/[\s._\-(),]+/)
+      .filter((t) => t.length >= 3 && !HINT_STOP_WORDS.has(t));
+    const existing = existingVocab.find((v) => v.word.trim() === entry.word.trim());
+    candidates.push({
+      word: entry.word,
+      category: inferCategoryForWord(entry.word, existingVocab),
+      existingId: existing?.id,
+      keywords: hintTokens,
+    });
+  });
+
+  PROMPT_PRESET_PACKS.forEach((pack) => {
+    pack.entries.forEach((entry) => {
+      const hintTokens = entry.englishHint
+        .toLowerCase()
+        .split(/[\s._\-(),]+/)
+        .filter((t) => t.length >= 3 && !HINT_STOP_WORDS.has(t));
+      const existing = existingVocab.find((v) => v.word.trim() === entry.word.trim());
+      candidates.push({
+        word: entry.word,
+        category: inferCategoryForWord(entry.word, existingVocab),
+        existingId: existing?.id,
+        keywords: hintTokens,
+      });
+    });
+  });
+
+  if (fileTokens.length > 0) {
+    let bestScore = 0;
+    let bestCandidate: CandidateMatch | null = null;
+    for (const cand of candidates) {
+      let score = 0;
+      for (const ft of fileTokens) {
+        if (cand.keywords.includes(ft)) {
+          score += 3;
+        } else if (cand.keywords.some((kw) => kw.startsWith(ft) || ft.startsWith(kw))) {
+          score += 1;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestCandidate = cand;
+      }
+    }
+    if (bestCandidate && bestScore >= 2) {
+      return {
+        word: bestCandidate.word,
+        category: bestCandidate.category,
+        replaceExistingId: bestCandidate.existingId,
+        matchedConfidently: true,
+      };
+    }
+  }
+
+  // 3. Explicit leading 1-based numbering like "01.png" or "03_something.png"
+  const leadingNumMatch = baseNoExt.match(/^0*(\d{1,2})(?:$|[\s._-])/);
+  if (leadingNumMatch) {
+    const idx = Number(leadingNumMatch[1]) - 1;
+    if (idx >= 0 && idx < parsedEntries.length) {
+      const entry = parsedEntries[idx];
+      const existing = existingVocab.find((v) => v.word.trim() === entry.word.trim());
+      return {
+        word: entry.word,
+        category: inferCategoryForWord(entry.word, existingVocab),
+        replaceExistingId: existing?.id,
+        matchedConfidently: true,
+      };
+    }
+  }
+
+  // 4. Positional fallback ONLY when user selected matching count of batch files
+  if (allowPositionalFallback && parsedEntries[fallbackIndex]) {
+    const entry = parsedEntries[fallbackIndex];
+    const existing = existingVocab.find((v) => v.word.trim() === entry.word.trim());
+    return {
+      word: entry.word,
+      category: inferCategoryForWord(entry.word, existingVocab),
+      replaceExistingId: existing?.id,
+      matchedConfidently: true,
+    };
+  }
+
+  // 5. Fallback to cleaned filename (mark unconfirmed if not Khmer so user picks/confirms)
+  const guessed = guessWordFromFilename(filename);
+  const existingByWord = existingVocab.find((v) => v.word.trim() === guessed.trim());
+  return {
+    word: containsKhmerText(guessed) ? guessed : '',
+    category: existingByWord?.category || 'ផ្សេងៗ',
+    replaceExistingId: existingByWord?.id,
+    matchedConfidently: containsKhmerText(guessed),
+  };
 }
 
 export function compressImageToDataUrl(file: File, maxDim = 320): Promise<string> {

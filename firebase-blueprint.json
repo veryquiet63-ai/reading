@@ -220,6 +220,12 @@
           "minLength": 0,
           "maxLength": 250000
         },
+        "audioDataUrl": {
+          "type": "string",
+          "description": "Recorded or uploaded Khmer pronunciation audio data URL (max 350KB)",
+          "minLength": 0,
+          "maxLength": 350000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -237,6 +243,55 @@
         "readingHint",
         "category",
         "imageDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomAudioItem": {
+      "title": "CustomAudioItem",
+      "description": "User-recorded or uploaded pronunciation audio for a Khmer syllable, consonant, or vowel",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["syllable", "consonant", "vowel"],
+          "description": "Type of Khmer sound unit"
+        },
+        "text": {
+          "type": "string",
+          "description": "Khmer syllable, consonant, or vowel text",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "audioDataUrl": {
+          "type": "string",
+          "description": "Recorded or uploaded pronunciation audio data URL (max 350KB)",
+          "minLength": 1,
+          "maxLength": 350000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "text",
+        "audioDataUrl",
         "createdAt",
         "updatedAt"
       ]
@@ -258,6 +313,10 @@
     "/users/{userId}/customVocab/{vocabId}": {
       "schema": { "$ref": "#/entities/CustomVocabItem" },
       "description": "Custom or overridden picture-word cards owned by the approved user"
+    },
+    "/users/{userId}/customAudio/{audioId}": {
+      "schema": { "$ref": "#/entities/CustomAudioItem" },
+      "description": "Custom recorded or uploaded audio clips for syllables, consonants, and vowels"
     }
   }
 }

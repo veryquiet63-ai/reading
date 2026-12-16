@@ -20,6 +20,8 @@ import {
   AccessRequest,
   AccessStatus,
   AppMode,
+  CustomAudioItem,
+  CustomAudioKind,
   ReadingLesson,
   VocabCategory,
   VocabItem,
@@ -32,6 +34,8 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
+import { AudioInspectorModal } from './components/AudioInspectorModal';
+import { toCustomAudioId } from './utils/audio';
 import {
   auth,
   checkGoogleRedirectResult,
@@ -43,6 +47,7 @@ import {
 import {
   ADMIN_EMAIL,
   deleteAccessRequestDoc,
+  deleteCustomAudioDoc,
   deleteCustomLessonDoc,
   deleteCustomVocabDoc,
   ensureAndLoadCloudUser,
@@ -50,6 +55,7 @@ import {
   isAdminUser,
   listAllAccessRequests,
   reviewAccessRequest,
+  saveCustomAudioDoc,
   saveCustomLessonDoc,
   saveCustomVocabDoc,
   saveUserProgressDoc,
@@ -61,6 +67,7 @@ const STORAGE_KEYS = {
   customLessons: 'aan_sabay_custom_lessons_v1',
   totalStars: 'aan_sabay_total_stars_v1',
   customVocab: 'aan_sabay_custom_vocab_v1',
+  customAudio: 'aan_sabay_custom_audio_v1',
   hiddenVocabIds: 'aan_sabay_hidden_vocab_v1',
   pendingNote: 'aan_sabay_pending_request_note_v1',
   pendingAuto: 'aan_sabay_pending_request_auto_v1',
@@ -101,6 +108,10 @@ export default function App() {
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusyUid, setAdminBusyUid] = useState<string | null>(null);
   const [adminError, setAdminError] = useState('');
+  const [audioInspectorOpen, setAudioInspectorOpen] = useState(false);
+  const [audioInspectorScope, setAudioInspectorScope] = useState<
+    'all' | 'word' | 'syllable' | 'consonant' | 'vowel'
+  >('all');
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -115,6 +126,15 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.customVocab);
       return saved ? (JSON.parse(saved) as VocabItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [customAudio, setCustomAudio] = useState<CustomAudioItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.customAudio);
+      return saved ? (JSON.parse(saved) as CustomAudioItem[]) : [];
     } catch {
       return [];
     }
@@ -153,6 +173,7 @@ export default function App() {
     totalStars,
     customLessons,
     customVocab,
+    customAudio,
   });
   latestLocalRef.current = {
     completedRowIds,
@@ -160,6 +181,7 @@ export default function App() {
     totalStars,
     customLessons,
     customVocab,
+    customAudio,
   };
 
   const lastSavedProgressSignature = useRef<string>('');
@@ -222,6 +244,7 @@ export default function App() {
     setTotalStars(bundle.totalStars);
     setCustomLessons(bundle.customLessons);
     setCustomVocab(bundle.customVocab);
+    setCustomAudio(bundle.customAudio);
     lastSavedProgressSignature.current = JSON.stringify({
       completedRowIds: bundle.completedRowIds,
       hiddenVocabIds: bundle.hiddenVocabIds,
@@ -352,6 +375,14 @@ export default function App() {
     };
   }, [customVocab, hiddenVocabIds]);
 
+  const customAudioMap = useMemo(() => {
+    const map: Record<string, CustomAudioItem> = {};
+    customAudio.forEach((item) => {
+      map[item.id] = item;
+    });
+    return map;
+  }, [customAudio]);
+
   const allLessons = [...DEFAULT_LESSONS, ...customLessons];
   const [activeLessonId, setActiveLessonId] = useState<string>(DEFAULT_LESSONS[0].id);
 
@@ -370,6 +401,14 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [customVocab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.customAudio, JSON.stringify(customAudio));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [customAudio]);
 
   useEffect(() => {
     try {
@@ -548,6 +587,7 @@ export default function App() {
       word: string;
       category: VocabCategory;
       imageDataUrl: string;
+      audioDataUrl?: string;
       replaceExistingId?: string;
     }[]
   ) => {
@@ -568,6 +608,7 @@ export default function App() {
             readingHint: base?.readingHint || cleanWord,
             category: base?.category || item.category,
             imageDataUrl: item.imageDataUrl,
+            audioDataUrl: item.audioDataUrl ?? base?.audioDataUrl,
           };
           itemsToSync.push(updated);
           if (existingIdx >= 0) {
@@ -583,6 +624,7 @@ export default function App() {
             readingHint: cleanWord,
             category: item.category,
             imageDataUrl: item.imageDataUrl,
+            audioDataUrl: item.audioDataUrl,
           };
           itemsToSync.push(created);
           next.unshift(created);
@@ -617,6 +659,64 @@ export default function App() {
         console.error('Sync updated vocab error:', err)
       );
     }
+  };
+
+  const handleUpdateVocabAudio = (
+    vocabId: string,
+    audioDataUrl: string | undefined
+  ) => {
+    const base = vocabMap[vocabId];
+    if (!base) return;
+    handleUpdateVocabItem({
+      ...base,
+      audioDataUrl,
+    });
+  };
+
+  const handleSaveCustomAudio = (
+    kind: CustomAudioKind,
+    text: string,
+    audioDataUrl: string | undefined
+  ) => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    const audioId = toCustomAudioId(kind, cleanText);
+
+    if (!audioDataUrl) {
+      setCustomAudio((prev) => prev.filter((item) => item.id !== audioId));
+      if (user) {
+        deleteCustomAudioDoc(user.uid, audioId).catch((err) =>
+          console.error('Delete custom audio error:', err)
+        );
+      }
+      return;
+    }
+
+    const nextItem: CustomAudioItem = {
+      id: audioId,
+      kind,
+      text: cleanText,
+      audioDataUrl,
+    };
+    setCustomAudio((prev) => {
+      const idx = prev.findIndex((item) => item.id === audioId);
+      if (idx >= 0) {
+        return prev.map((item) => (item.id === audioId ? nextItem : item));
+      }
+      return [nextItem, ...prev];
+    });
+    if (user) {
+      saveCustomAudioDoc(user.uid, nextItem).catch((err) =>
+        console.error('Save custom audio error:', err)
+      );
+    }
+  };
+
+  const openAudioInspector = (
+    scope: 'all' | 'word' | 'syllable' | 'consonant' | 'vowel' = 'all'
+  ) => {
+    setAudioInspectorScope(scope);
+    setAudioInspectorOpen(true);
   };
 
   const handleDeleteVocabItem = (id: string) => {
@@ -847,6 +947,7 @@ export default function App() {
           <ReadingStage
             lessons={allLessons}
             vocabMap={vocabMap}
+            customAudioMap={customAudioMap}
             activeLessonId={activeLessonId}
             onSelectLesson={setActiveLessonId}
             soundEnabled={soundEnabled}
@@ -856,16 +957,24 @@ export default function App() {
             onResetLessonProgress={handleResetLessonProgress}
             autoPlaySignal={autoPlaySignal}
             onDeleteCustomLesson={handleDeleteCustomLesson}
+            onOpenAudioInspector={openAudioInspector}
           />
         )}
 
-        {mode === 'blend' && <SyllableBlender soundEnabled={soundEnabled} />}
+        {mode === 'blend' && (
+          <SyllableBlender
+            soundEnabled={soundEnabled}
+            customAudioMap={customAudioMap}
+            onOpenAudioInspector={openAudioInspector}
+          />
+        )}
 
         {mode === 'quiz' && (
           <QuizGame
             lessons={allLessons}
             vocabList={vocabList}
             vocabMap={vocabMap}
+            customAudioMap={customAudioMap}
             soundEnabled={soundEnabled}
             totalStars={totalStars}
             onEarnStar={() => setTotalStars((s) => s + 1)}
@@ -885,6 +994,7 @@ export default function App() {
             onResetBuiltInVocabItem={handleResetBuiltInVocabItem}
             onRestoreAllDefaults={handleRestoreAllDefaults}
             onCreateLesson={handleCreateLesson}
+            onOpenAudioInspector={openAudioInspector}
           />
         )}
       </main>
@@ -955,6 +1065,17 @@ export default function App() {
           onDelete={handleDeleteAccessRequest}
         />
       )}
+
+      <AudioInspectorModal
+        isOpen={audioInspectorOpen}
+        initialScope={audioInspectorScope}
+        lessons={allLessons}
+        vocabList={vocabList}
+        customAudioMap={customAudioMap}
+        onUpdateVocabAudio={handleUpdateVocabAudio}
+        onSaveCustomAudio={handleSaveCustomAudio}
+        onClose={() => setAudioInspectorOpen(false)}
+      />
 
       <OfflineIndicator />
     </div>

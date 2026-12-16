@@ -7,8 +7,8 @@
 4. On `/accessRequests/{userId}` creation, the requester must enforce `uid == request.auth.uid`, `email == request.auth.token.email`, `status == 'pending'`, and `reviewedBy == ''` (preventing self-approval).
 5. On `/accessRequests/{userId}` update, non-admin owners cannot update an already `'approved'` request, cannot alter `status` away from `'pending'`, and cannot alter `reviewedBy`; only the admin can update `['status', 'reviewedBy', 'updatedAt']`.
 6. PII (`email`, `displayName`, `photoURL`) in `/users/{userId}` is only readable (`get`) by the approved owning user; listing `/users` is denied.
-7. Subcollections `/users/{userId}/customLessons/{lessonId}` and `/users/{userId}/customVocab/{vocabId}` verify parent `/users/{userId}` exists and `ownerId == request.auth.uid`.
-8. All IDs (`userId`, `lessonId`, `vocabId`, `adminId`, `uid`, `ownerId`) must match `^[a-zA-Z0-9_\-]+$` and stay `<= 128` chars.
+7. Subcollections `/users/{userId}/customLessons/{lessonId}`, `/users/{userId}/customVocab/{vocabId}`, and `/users/{userId}/customAudio/{audioId}` verify parent `/users/{userId}` exists and `ownerId == request.auth.uid`.
+8. All IDs (`userId`, `lessonId`, `vocabId`, `audioId`, `adminId`, `uid`, `ownerId`) must match `^[a-zA-Z0-9_\-]+$` and stay `<= 128` chars.
 9. `createdAt` is immutable and equals `request.time` on creation; `updatedAt` equals `request.time` on both creation and update.
 10. Unbounded arrays are prohibited (`completedRowIds.size() <= 500`, `hiddenVocabIds.size() <= 100`, `rows.size() <= 12`).
 
@@ -24,4 +24,4 @@
 9. Ghost/shadow field injection (`isAdmin: true`) on `/accessRequests/uid1` or `/users/uid1`.
 10. Poisoned document ID (`lessonId` > 128 chars or containing invalid symbols).
 11. Client-forged `createdAt` or `updatedAt` not matching `request.time`, or modifying immutable `uid`, `email`, `ownerId`, or `createdAt` on update.
-12. Creating a `customVocab` doc with `imageDataUrl` exceeding 250,000 characters or oversized `rows`/`completedRowIds` arrays.
+12. Creating a `customVocab` or `customAudio` doc with `imageDataUrl` exceeding 250,000 characters, `audioDataUrl` exceeding 350,000 characters, or oversized `rows`/`completedRowIds` arrays.

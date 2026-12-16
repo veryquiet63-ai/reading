@@ -15,6 +15,9 @@ import {
 import { AccessRequest } from '../types/reading';
 import { ADMIN_EMAIL } from '../services/cloudSync';
 
+export const DEFAULT_REQUEST_MESSAGE =
+  'សូមអនុម័តសិទ្ធិចូលប្រើកម្មវិធី អានសប្បាយ ផង។';
+
 interface AccessGateProps {
   authReady: boolean;
   user: User | null;
@@ -22,7 +25,7 @@ interface AccessGateProps {
   accessRequest: AccessRequest | null;
   busy: boolean;
   errorMessage: string;
-  onGoogleSignIn: () => void;
+  onSignInAndRequest: (note: string) => void;
   onSignOut: () => void;
   onSubmitRequest: (note: string) => Promise<void>;
   onRefreshAccess: () => Promise<void>;
@@ -35,17 +38,21 @@ export function AccessGate({
   accessRequest,
   busy,
   errorMessage,
-  onGoogleSignIn,
+  onSignInAndRequest,
   onSignOut,
   onSubmitRequest,
   onRefreshAccess,
 }: AccessGateProps) {
-  const [note, setNote] = useState(accessRequest?.note || '');
+  const [note, setNote] = useState(accessRequest?.note || DEFAULT_REQUEST_MESSAGE);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setNote(accessRequest?.note || '');
-  }, [user?.uid, accessRequest?.note]);
+    if (accessRequest?.note) {
+      setNote(accessRequest.note);
+    } else if (user && !accessRequest) {
+      setNote((prev) => prev || DEFAULT_REQUEST_MESSAGE);
+    }
+  }, [user, accessRequest]);
 
   const handleCopyAdminEmail = async () => {
     try {
@@ -57,19 +64,25 @@ export function AccessGate({
     }
   };
 
-  const handleFormSubmit = async (e: React.FormEvent) => {
+  const handleSignInSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    await onSubmitRequest(note);
+    onSignInAndRequest(note.trim() || DEFAULT_REQUEST_MESSAGE);
   };
 
+  const handleUpdateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onSubmitRequest(note.trim() || DEFAULT_REQUEST_MESSAGE);
+  };
+
+  const effectiveMessage = note.trim() || DEFAULT_REQUEST_MESSAGE;
   const mailSubject = encodeURIComponent('ស្នើសុំការអនុម័តចូលប្រើកម្មវិធី អានសប្បាយ');
   const mailBody = encodeURIComponent(
-    `សួស្ដី Admin,\n\nខ្ញុំសូមស្នើសុំការអនុម័តដើម្បីចូលប្រើកម្មវិធី អានសប្បាយ។\nគណនី Google របស់ខ្ញុំ៖ ${user?.email || '(មិនទាន់ចូលគណនី)'}\nឈ្មោះ៖ ${user?.displayName || ''}\nកំណត់សម្គាល់៖ ${note || '-'}\n`
+    `សួស្ដី Admin,\n\n${effectiveMessage}\n\nគណនី Google៖ ${user?.email || '(ចូលតាម Google ក្នុងកម្មវិធី)'}\nឈ្មោះ៖ ${user?.displayName || '-'}\n`
   );
 
   return (
     <div className="min-h-screen bg-[#FAFAF7] text-stone-900 flex flex-col items-center justify-center px-4 py-8">
-      <div className="w-full max-w-lg bg-white border border-stone-200 rounded-3xl shadow-sm p-5 sm:p-8 space-y-6">
+      <div className="w-full max-w-lg bg-white border border-stone-200 rounded-3xl shadow-sm p-5 sm:p-8 space-y-5">
         {/* Brand Header */}
         <div className="flex items-center gap-3.5">
           <img
@@ -96,7 +109,7 @@ export function AccessGate({
                 ត្រូវការការអនុម័តពី Admin មុនពេលចូលប្រើ
               </h2>
               <p className="text-xs text-stone-600 leading-relaxed">
-                សូមផ្ញើសំណើ ឬទាក់ទងទៅកាន់ Gmail របស់ Admin ខាងក្រោម ដើម្បីបើកសិទ្ធិចូលរៀន៖
+                Gmail អ្នកគ្រប់គ្រង (Admin)៖
               </p>
             </div>
           </div>
@@ -148,27 +161,49 @@ export function AccessGate({
           <div className="py-8 flex flex-col items-center justify-center gap-3 text-stone-500">
             <RefreshCw className="w-6 h-6 animate-spin text-pink-600" />
             <p className="text-sm font-medium">
-              {!authReady ? 'កំពុងផ្ទៀងផ្ទាត់គណនី...' : 'កំពុងពិនិត្យស្ថានភាពការអនុម័ត...'}
+              {!authReady
+                ? 'កំពុងផ្ទៀងផ្ទាត់គណនី...'
+                : 'កំពុងផ្ញើសារស្នើសុំ និងពិនិត្យការអនុម័ត...'}
             </p>
           </div>
         ) : !user ? (
-          <div className="space-y-4">
-            <p className="text-sm text-stone-600 leading-relaxed">
-              ចុចប៊ូតុងខាងក្រោមដើម្បីចូលគណនី Google របស់អ្នក រួចដាក់សំណើសុំការអនុម័តពី{' '}
-              <span className="font-semibold text-stone-900">{ADMIN_EMAIL}</span>។
-            </p>
+          <form onSubmit={handleSignInSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="access-request-note-guest"
+                className="block text-xs font-bold text-stone-800 mb-1.5"
+              >
+                សារស្នើសុំផ្ញើទៅកាន់ Admin ({ADMIN_EMAIL})
+              </label>
+              <textarea
+                id="access-request-note-guest"
+                rows={2}
+                maxLength={200}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="ឧ. សូមអនុម័តសិទ្ធិចូលប្រើកម្មវិធី អានសប្បាយ (ឈ្មោះសិស្ស / គ្រូ ថ្នាក់ទី១)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 resize-none"
+              />
+              <p className="mt-1 text-[11px] text-stone-500">
+                ពេលចុចប៊ូតុងខាងក្រោម សារនេះនឹងត្រូវផ្ញើទៅ Admin ភ្លាមៗក្រោយចូលគណនី Google។
+              </p>
+            </div>
+
             <button
-              type="button"
+              type="submit"
               disabled={busy}
-              onClick={onGoogleSignIn}
-              className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 transition-colors inline-flex items-center justify-center gap-2.5 disabled:opacity-60"
+              className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#E11D74] text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center justify-center gap-2.5 disabled:opacity-60 shadow-xs"
             >
-              <LogIn className="w-4 h-4" />
-              <span>{busy ? 'កំពុងភ្ជាប់គណនី Google...' : 'ចូលគណនី Google ដើម្បីស្នើសុំអនុម័ត'}</span>
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>
+                {busy
+                  ? 'កំពុងភ្ជាប់ និងផ្ញើសំណើ...'
+                  : 'ចូលគណនី Google និងផ្ញើសំណើទៅ Admin តែម្ដង'}
+              </span>
             </button>
-          </div>
+          </form>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-4">
             {/* Current Signed-In User Bar */}
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 px-3.5 py-3 bg-stone-50/60">
               <div className="flex items-center gap-3 min-w-0">
@@ -207,8 +242,14 @@ export function AccessGate({
               <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2">
                 <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
                   <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>សំណើរបស់អ្នកកំពុងរង់ចាំការអនុម័ត</span>
+                  <span>បានផ្ញើសារស្នើសុំទៅ Admin រួចរាល់ · កំពុងរង់ចាំការអនុម័ត</span>
                 </div>
+                {accessRequest.note && (
+                  <p className="text-xs text-stone-800 bg-white/80 border border-amber-200/80 rounded-xl px-3 py-2">
+                    <span className="font-semibold text-stone-600">សារដែលបានផ្ញើ៖ </span>
+                    {accessRequest.note}
+                  </p>
+                )}
                 <p className="text-xs text-amber-800 leading-relaxed">
                   Admin ({ADMIN_EMAIL}) នឹងពិនិត្យ និងអនុម័តគណនីរបស់អ្នកឆាប់ៗនេះ។
                   ប្រសិនបើ Admin បានអនុម័តរួច សូមចុច «ពិនិត្យម្ដងទៀត»។
@@ -223,28 +264,28 @@ export function AccessGate({
                   <span>សំណើមិនទាន់ត្រូវបានអនុម័ត</span>
                 </div>
                 <p className="text-xs text-rose-800 leading-relaxed">
-                  សូមទាក់ទងទៅកាន់ {ADMIN_EMAIL} ឬបញ្ចូលព័ត៌មានបន្ថែមរួចផ្ញើសំណើម្ដងទៀត។
+                  សូមទាក់ទងទៅកាន់ {ADMIN_EMAIL} ឬកែសម្រួលសារស្នើសុំរួចផ្ញើម្ដងទៀត។
                 </p>
               </div>
             )}
 
-            {/* Submit / Update Request Form */}
-            <form onSubmit={handleFormSubmit} className="space-y-3">
+            {/* Edit / Resend Request Form */}
+            <form onSubmit={handleUpdateSubmit} className="space-y-3">
               <div>
                 <label
                   htmlFor="access-request-note"
                   className="block text-xs font-semibold text-stone-700 mb-1.5"
                 >
-                  ឈ្មោះសិស្ស / គ្រូ ឬ កំណត់សម្គាល់ផ្ញើជូន Admin (ជាជម្រើស)
+                  សារស្នើសុំផ្ញើជូន Admin
                 </label>
-                <input
+                <textarea
                   id="access-request-note"
-                  type="text"
+                  rows={2}
                   maxLength={200}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="ឧ. ឈ្មោះសិស្ស ថ្នាក់ទី១ ឬ គ្រូបង្រៀន..."
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 resize-none"
                 />
               </div>
 
@@ -259,7 +300,7 @@ export function AccessGate({
                     {busy
                       ? 'កំពុងផ្ញើសំណើ...'
                       : accessRequest
-                        ? 'ធ្វើបច្ចុប្បន្នភាពសំណើ'
+                        ? 'ផ្ញើសារស្នើសុំម្ដងទៀត'
                         : 'ផ្ញើសំណើសុំការអនុម័ត'}
                   </span>
                 </button>

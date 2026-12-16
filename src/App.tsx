@@ -30,7 +30,7 @@ import { QuizGame } from './components/QuizGame';
 import { LessonBuilder } from './components/LessonBuilder';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { AccessGate } from './components/AccessGate';
+import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './firebase';
 import {
@@ -154,6 +154,8 @@ export default function App() {
   };
 
   const lastSavedProgressSignature = useRef<string>('');
+  const pendingNoteRef = useRef<string>(DEFAULT_REQUEST_MESSAGE);
+  const autoSubmitOnSignInRef = useRef<boolean>(false);
 
   const loadCloudBundleForUser = async (targetUser: User) => {
     const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current);
@@ -188,6 +190,7 @@ export default function App() {
       }
 
       if (isAdminUser(nextUser)) {
+        autoSubmitOnSignInRef.current = false;
         setCheckingAccess(false);
         setAccessRequest(null);
         try {
@@ -209,13 +212,26 @@ export default function App() {
       setIsCloudLoaded(false);
       try {
         const myReq = await fetchMyAccessRequest(nextUser.uid);
-        setAccessRequest(myReq);
         if (myReq?.status === 'approved') {
+          autoSubmitOnSignInRef.current = false;
+          setAccessRequest(myReq);
           await loadCloudBundleForUser(nextUser);
+        } else if (!myReq || autoSubmitOnSignInRef.current) {
+          const noteToSend =
+            (autoSubmitOnSignInRef.current ? pendingNoteRef.current : '') ||
+            myReq?.note ||
+            pendingNoteRef.current ||
+            DEFAULT_REQUEST_MESSAGE;
+          const submitted = await submitOrUpdateAccessRequest(nextUser, noteToSend);
+          autoSubmitOnSignInRef.current = false;
+          setAccessRequest(submitted);
+          setAuthMessage('');
         } else {
+          setAccessRequest(myReq);
           setAuthMessage('');
         }
       } catch (err) {
+        autoSubmitOnSignInRef.current = false;
         console.error('Access check error:', err);
         setAuthMessage('មិនអាចពិនិត្យសិទ្ធិចូលប្រើបានទេ។ សូមព្យាយាមម្ដងទៀត។');
       } finally {
@@ -321,6 +337,7 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (error) {
+      autoSubmitOnSignInRef.current = false;
       const code = (error as { code?: string })?.code;
       if (code === 'auth/popup-blocked') {
         setAuthMessage('កម្មវិធីរុករកបានបិទ Popup។ សូមអនុញ្ញាត Popup ដើម្បីចូលគណនី Google។');
@@ -330,6 +347,12 @@ export default function App() {
     } finally {
       setAuthBusy(false);
     }
+  };
+
+  const handleSignInAndRequest = (note: string) => {
+    pendingNoteRef.current = note.trim().slice(0, 200) || DEFAULT_REQUEST_MESSAGE;
+    autoSubmitOnSignInRef.current = true;
+    void handleGoogleSignIn();
   };
 
   const handleSignOut = async () => {
@@ -607,7 +630,7 @@ export default function App() {
           accessRequest={accessRequest}
           busy={authBusy || accessBusy}
           errorMessage={authMessage}
-          onGoogleSignIn={handleGoogleSignIn}
+          onSignInAndRequest={handleSignInAndRequest}
           onSignOut={handleSignOut}
           onSubmitRequest={handleSubmitAccessRequest}
           onRefreshAccess={handleRefreshAccess}

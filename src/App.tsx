@@ -43,6 +43,7 @@ import {
   stopBackgroundMusic,
   toCustomAudioId,
 } from './utils/audio';
+import { encodePicToken, isEncodedPicToken } from './utils/rowTokens';
 import {
   auth,
   checkGoogleRedirectResult,
@@ -396,6 +397,9 @@ export default function App() {
     const visibleBuiltIns = VOCAB_LIST.filter((base) => !hiddenSet.has(base.id)).map(
       (base) => map[base.id]
     );
+    hiddenSet.forEach((hiddenId) => {
+      delete map[hiddenId];
+    });
     return {
       vocabMap: map,
       vocabList: [...extra, ...visibleBuiltIns],
@@ -789,41 +793,87 @@ export default function App() {
   };
 
   const handleDeleteVocabItem = (id: string) => {
-    if (BUILT_IN_ID_SET.has(id)) {
-      setHiddenVocabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      setCustomVocab((prev) => prev.filter((item) => item.id !== id));
-    } else {
-      setCustomVocab((prev) => prev.filter((item) => item.id !== id));
-    }
+    const nextHidden = hiddenVocabIds.includes(id)
+      ? hiddenVocabIds
+      : [...hiddenVocabIds, id];
+    setHiddenVocabIds(nextHidden);
+    setCustomVocab((prev) => prev.filter((item) => item.id !== id));
+
+    const picToken = encodePicToken(id);
+    const updatedLessonsToSync: ReadingLesson[] = [];
+    const deletedLessonIds: string[] = [];
+    setCustomLessons((prev) =>
+      prev
+        .map((lesson) => {
+          let changed = false;
+          const nextRows = lesson.rows
+            .map((row) => {
+              const hasEncoded = row.syllables.some((s) => isEncodedPicToken(s));
+              if (hasEncoded) {
+                const filtered = row.syllables.filter((s) => s !== picToken);
+                if (filtered.length !== row.syllables.length) {
+                  changed = true;
+                  const firstRemainingPic = filtered.find((s) => isEncodedPicToken(s));
+                  return {
+                    ...row,
+                    syllables: filtered,
+                    pictureId: firstRemainingPic ? firstRemainingPic.slice(5) : '',
+                  };
+                }
+                return row;
+              }
+              if (row.pictureId === id) {
+                changed = true;
+                return { ...row, pictureId: '' };
+              }
+              return row;
+            })
+            .filter((row) => row.syllables.length > 0 || row.pictureId.length > 0);
+
+          if (!changed) return lesson;
+          const updated = { ...lesson, rows: nextRows };
+          if (nextRows.length === 0) {
+            deletedLessonIds.push(lesson.id);
+          } else {
+            updatedLessonsToSync.push(updated);
+          }
+          return updated;
+        })
+        .filter((lesson) => lesson.rows.length > 0)
+    );
+
     if (user) {
       deleteCustomVocabDoc(user.uid, id).catch((err) =>
         console.error('Delete vocab doc error:', err)
       );
+      saveUserProgressDoc(user, completedRowIds, nextHidden, totalStars)
+        .then(() => {
+          lastSavedProgressSignature.current = JSON.stringify({
+            completedRowIds,
+            hiddenVocabIds: nextHidden,
+            totalStars,
+          });
+        })
+        .catch((err) => console.error('Immediate hidden vocab sync error:', err));
+      updatedLessonsToSync.forEach((lesson) => {
+        saveCustomLessonDoc(user.uid, lesson).catch((err) =>
+          console.error('Sync cleaned custom lesson error:', err)
+        );
+      });
+      deletedLessonIds.forEach((lessonId) => {
+        deleteCustomLessonDoc(user.uid, lessonId).catch((err) =>
+          console.error('Delete emptied custom lesson error:', err)
+        );
+      });
     }
   };
 
   const handleResetBuiltInVocabItem = (id: string) => {
     setCustomVocab((prev) => prev.filter((item) => item.id !== id));
-    setHiddenVocabIds((prev) => prev.filter((hid) => hid !== id));
     if (user) {
       deleteCustomVocabDoc(user.uid, id).catch((err) =>
         console.error('Reset vocab doc error:', err)
       );
-    }
-  };
-
-  const handleRestoreAllDefaults = () => {
-    const builtInsToDelete = customVocab
-      .filter((item) => BUILT_IN_ID_SET.has(item.id))
-      .map((item) => item.id);
-    setHiddenVocabIds([]);
-    setCustomVocab((prev) => prev.filter((item) => !BUILT_IN_ID_SET.has(item.id)));
-    if (user) {
-      builtInsToDelete.forEach((id) => {
-        deleteCustomVocabDoc(user.uid, id).catch((err) =>
-          console.error('Restore vocab doc error:', err)
-        );
-      });
     }
   };
 
@@ -849,10 +899,6 @@ export default function App() {
       );
     }
   };
-
-  const hasModifiedOrHiddenDefaults =
-    hiddenVocabIds.length > 0 ||
-    customVocab.some((item) => BUILT_IN_ID_SET.has(item.id));
 
   const userIsAdmin = isAdminUser(user);
   const hasAppAccess = Boolean(
@@ -1069,12 +1115,10 @@ export default function App() {
             vocabMap={vocabMap}
             customAudioMap={customAudioMap}
             builtInIds={BUILT_IN_ID_SET}
-            hasModifiedDefaults={hasModifiedOrHiddenDefaults}
             onImportVocabItems={handleImportVocabItems}
             onUpdateVocabItem={handleUpdateVocabItem}
             onDeleteVocabItem={handleDeleteVocabItem}
             onResetBuiltInVocabItem={handleResetBuiltInVocabItem}
-            onRestoreAllDefaults={handleRestoreAllDefaults}
             onCreateLesson={handleCreateLesson}
             onOpenAudioInspector={openAudioInspector}
           />

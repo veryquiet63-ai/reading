@@ -12,7 +12,6 @@ import {
   Star,
   Volume2,
 } from 'lucide-react';
-import { VOCABULARY_ITEMS } from '../data/khmerLessons';
 import {
   AudioInspectorLaunch,
   AudioInspectorScope,
@@ -34,6 +33,7 @@ import {
   stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
+import { parseRowTokens, rowHasExplicitPicTokens } from '../utils/rowTokens';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
 
@@ -129,12 +129,41 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   const getSyllableAudio = (text: string): string | undefined =>
     customAudioMap[toCustomAudioId('syllable', text)]?.audioDataUrl;
 
+  const getRowTokensForDisplay = (row: ReadingRow) => {
+    const tokens = parseRowTokens(row);
+    return tokens.filter(
+      (tok) => tok.type === 'syllable' || Boolean(vocabMap[tok.pictureId])
+    );
+  };
+
+  const visibleRows = lesson.rows.filter((row) => {
+    const tokens = getRowTokensForDisplay(row);
+    if (tokens.length === 0) return false;
+    // If legacy textbook row's picture was permanently deleted, omit that deleted row
+    if (!rowHasExplicitPicTokens(row) && row.pictureId && !vocabMap[row.pictureId]) {
+      return false;
+    }
+    return true;
+  });
+
+  const lessonSeedSyllables = Array.from(
+    new Set([
+      lesson.title.trim(),
+      ...visibleRows.flatMap((row) =>
+        getRowTokensForDisplay(row)
+          .filter((t): t is { id: string; type: 'syllable'; text: string } => t.type === 'syllable')
+          .map((t) => t.text)
+      ),
+    ])
+  ).filter(Boolean);
+
   const handleTapSyllable = (rowId: string, syllable: string, idx: number) => {
     clearPlayback();
     if (editAudioMode) {
       onOpenAudioInspector({
         scope: 'syllable',
         focusKey: `syllable:${toCustomAudioId('syllable', syllable)}`,
+        seedSyllables: lessonSeedSyllables,
       });
       return;
     }
@@ -153,12 +182,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
     playbackTimersRef.current.push(timer);
   };
 
-  const getVocab = (id: string): VocabItem =>
-    vocabMap[id] || VOCABULARY_ITEMS[id] || { id, word: id, readingHint: id, category: 'ផ្សេងៗ' };
+  const getVocab = (id: string): VocabItem | undefined => vocabMap[id];
 
-  const handleTapPicture = (row: ReadingRow) => {
+  const handleTapPicture = (rowId: string, pictureId: string, tokenIdx: number) => {
     clearPlayback();
-    const vocab = getVocab(row.pictureId);
+    const vocab = getVocab(pictureId);
+    if (!vocab) return;
     if (editAudioMode) {
       onOpenAudioInspector({
         scope: 'word',
@@ -166,14 +195,15 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       });
       return;
     }
-    const tokenIdx = row.syllables.length;
 
-    setActiveToken({ rowId: row.id, tokenIndex: tokenIdx });
+    setActiveToken({ rowId, tokenIndex: tokenIdx });
 
     if (visibilityMode === 'peek') {
+      const revealKey = `${rowId}:${tokenIdx}`;
       setRevealedRows((prev) => ({
         ...prev,
-        [row.id]: !prev[row.id],
+        [rowId]: !prev[rowId],
+        [revealKey]: !prev[revealKey],
       }));
     }
 
@@ -181,11 +211,11 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       playRevealChime(true, voiceEnabled);
     }
     speakKhmerText(vocab.word, voiceEnabled, 0.85, vocab.audioDataUrl);
-    onMarkRowCompleted(row.id);
+    onMarkRowCompleted(rowId);
 
     const timer = window.setTimeout(() => {
       setActiveToken((prev) =>
-        prev?.rowId === row.id && prev?.tokenIndex === tokenIdx ? null : prev
+        prev?.rowId === rowId && prev?.tokenIndex === tokenIdx ? null : prev
       );
     }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
     playbackTimersRef.current.push(timer);
@@ -193,56 +223,70 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
   const scheduleRowPlayback = (row: ReadingRow, startOffsetMs: number, isFinalInPage: boolean) => {
     const stepMs = SPEED_MS[speed];
-    const vocab = getVocab(row.pictureId);
-    const pictureWaitMs = voiceEnabled && vocab.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
+    const tokens = getRowTokensForDisplay(row);
+    let elapsed = 0;
 
-    row.syllables.forEach((syl, idx) => {
-      const customSylAudio = getSyllableAudio(syl);
-      const t = window.setTimeout(() => {
-        setActiveToken({ rowId: row.id, tokenIndex: idx });
-        if (chimeEnabled && (!voiceEnabled || !customSylAudio)) {
-          playSyllableChime(idx, true, voiceEnabled);
-        }
-        speakKhmerText(
-          syl,
-          voiceEnabled,
-          speed === 'slow' ? 0.72 : 0.9,
-          customSylAudio,
-          'syllable'
-        );
-      }, startOffsetMs + idx * stepMs);
-      playbackTimersRef.current.push(t);
+    tokens.forEach((tok, idx) => {
+      const triggerAt = startOffsetMs + elapsed;
+      if (tok.type === 'syllable') {
+        const customSylAudio = getSyllableAudio(tok.text);
+        const t = window.setTimeout(() => {
+          setActiveToken({ rowId: row.id, tokenIndex: idx });
+          if (chimeEnabled && (!voiceEnabled || !customSylAudio)) {
+            playSyllableChime(idx, true, voiceEnabled);
+          }
+          speakKhmerText(
+            tok.text,
+            voiceEnabled,
+            speed === 'slow' ? 0.72 : 0.9,
+            customSylAudio,
+            'syllable'
+          );
+        }, triggerAt);
+        playbackTimersRef.current.push(t);
+        elapsed += stepMs;
+      } else {
+        const vocab = getVocab(tok.pictureId);
+        const waitMs =
+          voiceEnabled && vocab?.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
+        const tPic = window.setTimeout(() => {
+          setActiveToken({ rowId: row.id, tokenIndex: idx });
+          if (visibilityMode === 'peek') {
+            setRevealedRows((prev) => ({
+              ...prev,
+              [row.id]: true,
+              [`${row.id}:${idx}`]: true,
+            }));
+          }
+          if (vocab) {
+            if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+              playRevealChime(true, voiceEnabled);
+            }
+            speakKhmerText(
+              vocab.word,
+              voiceEnabled,
+              speed === 'slow' ? 0.75 : 0.9,
+              vocab.audioDataUrl
+            );
+          }
+          onMarkRowCompleted(row.id);
+        }, triggerAt);
+        playbackTimersRef.current.push(tPic);
+        elapsed += waitMs;
+      }
     });
-
-    const pictureTime = startOffsetMs + row.syllables.length * stepMs;
-    const tPic = window.setTimeout(() => {
-      setActiveToken({ rowId: row.id, tokenIndex: row.syllables.length });
-      if (visibilityMode === 'peek') {
-        setRevealedRows((prev) => ({ ...prev, [row.id]: true }));
-      }
-      if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-        playRevealChime(true, voiceEnabled);
-      }
-      speakKhmerText(
-        vocab.word,
-        voiceEnabled,
-        speed === 'slow' ? 0.75 : 0.9,
-        vocab.audioDataUrl
-      );
-      onMarkRowCompleted(row.id);
-    }, pictureTime);
-    playbackTimersRef.current.push(tPic);
 
     if (isFinalInPage) {
       const tEnd = window.setTimeout(() => {
         setActiveToken(null);
         setIsAutoPlaying(false);
+        onMarkRowCompleted(row.id);
         playSuccessFanfare(chimeEnabled);
-      }, pictureTime + pictureWaitMs + 220);
+      }, startOffsetMs + elapsed + 220);
       playbackTimersRef.current.push(tEnd);
     }
 
-    return row.syllables.length * stepMs + pictureWaitMs + 350;
+    return elapsed + 350;
   };
 
   const handlePlayRow = (row: ReadingRow) => {
@@ -252,18 +296,19 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   };
 
   const handlePlayAllRows = () => {
+    if (visibleRows.length === 0) return;
     clearPlayback();
     setIsAutoPlaying(true);
     let offset = 60;
-    lesson.rows.forEach((row, idx) => {
-      const isLast = idx === lesson.rows.length - 1;
+    visibleRows.forEach((row, idx) => {
+      const isLast = idx === visibleRows.length - 1;
       const duration = scheduleRowPlayback(row, offset, isLast);
       offset += duration;
     });
   };
 
-  const completedCount = lesson.rows.filter((r) => completedRowIds.includes(r.id)).length;
-  const totalCount = lesson.rows.length;
+  const completedCount = visibleRows.filter((r) => completedRowIds.includes(r.id)).length;
+  const totalCount = visibleRows.length;
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
   return (
@@ -334,6 +379,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                   onOpenAudioInspector({
                     scope: 'syllable',
                     focusKey: `syllable:${toCustomAudioId('syllable', lesson.title.trim())}`,
+                    seedSyllables: lessonSeedSyllables,
                   });
                   return;
                 }
@@ -374,126 +420,253 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
             </div>
           </div>
 
-          {/* 4 Interactive Reading Rows */}
-          <div className="divide-y divide-stone-100 mt-2">
-            {lesson.rows.map((row, rowIndex) => {
-              const vocab = getVocab(row.pictureId);
-              const isRowCompleted = completedRowIds.includes(row.id);
-              const isWordVisible =
-                visibilityMode === 'shown' ||
-                (visibilityMode === 'peek' && Boolean(revealedRows[row.id]));
-              const isPictureActive =
-                activeToken?.rowId === row.id &&
-                activeToken?.tokenIndex === row.syllables.length;
+          {/* Interactive Reading Rows (supports both classic textbook rows and flexible mixed-position sentences) */}
+          {visibleRows.length === 0 ? (
+            <p className="text-sm text-stone-500 py-12 text-center">
+              មិនមានជួរអាននៅក្នុងមេរៀននេះទេ។
+            </p>
+          ) : (
+            <div className="divide-y divide-stone-100 mt-2">
+              {visibleRows.map((row, rowIndex) => {
+                const tokens = getRowTokensForDisplay(row);
+                const isRowCompleted = completedRowIds.includes(row.id);
+                const isFlexibleSentence = rowHasExplicitPicTokens(row);
 
-              return (
-                <div
-                  key={row.id}
-                  className="py-5 sm:py-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-4"
-                >
-                  {/* Top on Mobile / Left on Tablet+: Row Number + Syllables + Mobile Play */}
-                  <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto min-w-0">
-                    <div className="flex items-center flex-wrap gap-1.5 sm:gap-3 min-w-0">
-                      <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none shrink-0">
-                        {rowIndex + 1}.
-                      </span>
+                if (isFlexibleSentence) {
+                  return (
+                    <div
+                      key={row.id}
+                      className="py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-start sm:items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                        <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 pt-2 sm:pt-0 select-none shrink-0">
+                          {rowIndex + 1}.
+                        </span>
 
-                      <div className="flex items-center gap-1.5 sm:gap-3">
-                        {row.syllables.map((syl, sylIndex) => {
-                          const isHighlighted =
-                            activeToken?.rowId === row.id &&
-                            activeToken?.tokenIndex === sylIndex;
+                        <div className="flex items-center flex-wrap gap-2 sm:gap-3 min-w-0">
+                          {tokens.map((tok, tokIndex) => {
+                            const isActive =
+                              activeToken?.rowId === row.id &&
+                              activeToken?.tokenIndex === tokIndex;
 
-                          return (
-                            <button
-                              key={`${row.id}-syl-${sylIndex}`}
-                              type="button"
-                              onClick={() => handleTapSyllable(row.id, syl, sylIndex)}
-                              className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
-                                isHighlighted
-                                  ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
-                                  : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
-                              }`}
-                              aria-label={`អានព្យាង្គ ${syl}`}
-                            >
-                              {syl}
-                            </button>
-                          );
-                        })}
+                            if (tok.type === 'syllable') {
+                              return (
+                                <button
+                                  key={tok.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleTapSyllable(row.id, tok.text, tokIndex)
+                                  }
+                                  className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                                    isActive
+                                      ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                      : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
+                                  }`}
+                                  aria-label={`អានព្យាង្គ ${tok.text}`}
+                                >
+                                  {tok.text}
+                                </button>
+                              );
+                            }
+
+                            const vocab = getVocab(tok.pictureId);
+                            if (!vocab) return null;
+                            const isWordVisible =
+                              visibilityMode === 'shown' ||
+                              (visibilityMode === 'peek' &&
+                                Boolean(revealedRows[`${row.id}:${tokIndex}`]));
+
+                            return (
+                              <button
+                                key={tok.id}
+                                type="button"
+                                onClick={() =>
+                                  handleTapPicture(row.id, tok.pictureId, tokIndex)
+                                }
+                                className={`group flex flex-col items-center justify-center min-w-[96px] sm:min-w-[112px] px-3 py-2 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                                  isActive
+                                    ? 'bg-amber-100 border-amber-400 scale-[1.03] shadow-md animate-gentle-pop'
+                                    : isRowCompleted
+                                    ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
+                                    : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
+                                }`}
+                                aria-label={
+                                  isWordVisible
+                                    ? `រូបភាព ${vocab.word}`
+                                    : 'រូបភាពតំណាងពាក្យ — ចុចដើម្បីអាន'
+                                }
+                              >
+                                <PictureIllustration
+                                  id={tok.pictureId}
+                                  imageUrl={vocab.imageDataUrl}
+                                  alt={vocab.word}
+                                  className="w-16 h-16 sm:w-20 sm:h-20 transition-transform duration-200 group-hover:scale-105"
+                                />
+                                {isWordVisible ? (
+                                  <span className="mt-1 font-khmer-textbook text-base sm:text-lg font-bold text-pink-700 animate-gentle-pop">
+                                    {vocab.word}
+                                  </span>
+                                ) : (
+                                  <span className="mt-1 text-[11px] font-medium text-stone-400 group-hover:text-pink-600 transition-colors">
+                                    {visibilityMode === 'peek' ? 'ចុចបើកពាក្យ' : 'បិទពាក្យ'}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-3 shrink-0">
+                        {isRowCompleted && (
+                          <span
+                            className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
+                            title="បានអានរួច"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span className="hidden lg:inline">រួចរាល់</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handlePlayRow(row)}
+                          className="min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                          <span>អានជួរនេះ</span>
+                        </button>
                       </div>
                     </div>
+                  );
+                }
 
-                    {/* Compact Mobile Row Play Button */}
-                    <button
-                      type="button"
-                      onClick={() => handlePlayRow(row)}
-                      className="sm:hidden min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 flex items-center gap-1 shrink-0"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                      <span>អាន</span>
-                    </button>
-                  </div>
+                // Classic textbook row layout
+                const vocab = getVocab(row.pictureId);
+                if (!vocab) return null;
+                const syllableTokens = tokens.filter(
+                  (t): t is { id: string; type: 'syllable'; text: string } =>
+                    t.type === 'syllable'
+                );
+                const picTokenIdx = syllableTokens.length;
+                const isWordVisible =
+                  visibilityMode === 'shown' ||
+                  (visibilityMode === 'peek' && Boolean(revealedRows[row.id]));
+                const isPictureActive =
+                  activeToken?.rowId === row.id &&
+                  activeToken?.tokenIndex === picTokenIdx;
 
-                  {/* Picture Card + Desktop/Tablet Play Action */}
-                  <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
-                    <button
-                      type="button"
-                      onClick={() => handleTapPicture(row)}
-                      className={`relative group flex-1 sm:flex-initial flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-3 sm:py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
-                        isPictureActive
-                          ? 'bg-amber-100 border-amber-400 scale-[1.02] shadow-md animate-gentle-pop'
-                          : isRowCompleted
-                          ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
-                          : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
-                      }`}
-                      aria-label={
-                        isWordVisible
-                          ? `រូបភាព ${vocab.word}`
-                          : 'រូបភាពតំណាងពាក្យដែលបានបិទ — ចុចដើម្បីអាន'
-                      }
-                    >
-                      <PictureIllustration
-                        id={row.pictureId}
-                        imageUrl={vocab.imageDataUrl}
-                        alt={vocab.word}
-                        className="w-24 h-24 sm:w-20 sm:h-20 lg:w-24 lg:h-24 transition-transform duration-200 group-hover:scale-105"
-                      />
-
-                      {isWordVisible ? (
-                        <span className="mt-1 font-khmer-textbook text-xl sm:text-2xl font-bold text-pink-700 animate-gentle-pop">
-                          {vocab.word}
+                return (
+                  <div
+                    key={row.id}
+                    className="py-5 sm:py-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto min-w-0">
+                      <div className="flex items-center flex-wrap gap-1.5 sm:gap-3 min-w-0">
+                        <span className="text-xs font-semibold text-stone-400 tabular-nums w-5 select-none shrink-0">
+                          {rowIndex + 1}.
                         </span>
-                      ) : (
-                        <span className="mt-1 text-xs font-medium text-stone-400 group-hover:text-pink-600 transition-colors">
-                          {visibilityMode === 'peek' ? 'ចុចបើកពាក្យ' : 'ពាក្យបិទដោយរូប'}
-                        </span>
-                      )}
-                    </button>
 
-                    <div className="hidden sm:flex items-center gap-3">
-                      {isRowCompleted && (
-                        <span
-                          className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
-                          title="បានអានរួច"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span className="hidden lg:inline">រួចរាល់</span>
-                        </span>
-                      )}
+                        <div className="flex items-center gap-1.5 sm:gap-3">
+                          {syllableTokens.map((tok, sylIndex) => {
+                            const isHighlighted =
+                              activeToken?.rowId === row.id &&
+                              activeToken?.tokenIndex === sylIndex;
+
+                            return (
+                              <button
+                                key={tok.id}
+                                type="button"
+                                onClick={() =>
+                                  handleTapSyllable(row.id, tok.text, sylIndex)
+                                }
+                                className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                                  isHighlighted
+                                    ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                    : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
+                                }`}
+                                aria-label={`អានព្យាង្គ ${tok.text}`}
+                              >
+                                {tok.text}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       <button
                         type="button"
                         onClick={() => handlePlayRow(row)}
-                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        className="sm:hidden min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 flex items-center gap-1 shrink-0"
                       >
                         <Volume2 className="w-4 h-4" />
-                        <span>អានជួរនេះ</span>
+                        <span>អាន</span>
                       </button>
                     </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTapPicture(row.id, row.pictureId, picTokenIdx)
+                        }
+                        className={`relative group flex-1 sm:flex-initial flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-3 sm:py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                          isPictureActive
+                            ? 'bg-amber-100 border-amber-400 scale-[1.02] shadow-md animate-gentle-pop'
+                            : isRowCompleted
+                            ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
+                            : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
+                        }`}
+                        aria-label={
+                          isWordVisible
+                            ? `រូបភាព ${vocab.word}`
+                            : 'រូបភាពតំណាងពាក្យដែលបានបិទ — ចុចដើម្បីអាន'
+                        }
+                      >
+                        <PictureIllustration
+                          id={row.pictureId}
+                          imageUrl={vocab.imageDataUrl}
+                          alt={vocab.word}
+                          className="w-24 h-24 sm:w-20 sm:h-20 lg:w-24 lg:h-24 transition-transform duration-200 group-hover:scale-105"
+                        />
+
+                        {isWordVisible ? (
+                          <span className="mt-1 font-khmer-textbook text-xl sm:text-2xl font-bold text-pink-700 animate-gentle-pop">
+                            {vocab.word}
+                          </span>
+                        ) : (
+                          <span className="mt-1 text-xs font-medium text-stone-400 group-hover:text-pink-600 transition-colors">
+                            {visibilityMode === 'peek'
+                              ? 'ចុចបើកពាក្យ'
+                              : 'ពាក្យបិទដោយរូប'}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="hidden sm:flex items-center gap-3">
+                        {isRowCompleted && (
+                          <span
+                            className="text-emerald-600 flex items-center gap-1 text-xs font-semibold whitespace-nowrap"
+                            title="បានអានរួច"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span className="hidden lg:inline">រួចរាល់</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handlePlayRow(row)}
+                          className="min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                          <span>អានជួរនេះ</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Right Control & Concept Deck: 2-col grid on Tablet (md:), stacked sidebar on Desktop (lg:) */}

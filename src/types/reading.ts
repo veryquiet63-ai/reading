@@ -31,6 +31,10 @@ export interface VocabItem {
   audioDataUrl?: string;
 }
 
+export type RowToken =
+  | { id: string; type: 'syllable'; text: string }
+  | { id: string; type: 'picture'; pictureId: PictureId };
+
 export interface ReadingRow {
   id: string;
   syllables: string[];

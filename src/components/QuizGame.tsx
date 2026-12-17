@@ -10,7 +10,6 @@ import {
   Star,
   Volume2,
 } from 'lucide-react';
-import { VOCAB_LIST, VOCABULARY_ITEMS } from '../data/khmerLessons';
 import {
   AudioInspectorLaunch,
   AudioInspectorScope,
@@ -33,6 +32,7 @@ import {
 } from '../utils/audio';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
+import { parseRowTokens } from '../utils/rowTokens';
 
 interface QuizGameProps {
   lessons: ReadingLesson[];
@@ -61,20 +61,44 @@ interface QuizQuestion {
 function buildQuestions(
   lessons: ReadingLesson[],
   vocabList: VocabItem[],
+  vocabMap: Record<string, VocabItem>,
   quizType: QuizType,
   selectedLessonId: string
 ): QuizQuestion[] {
-  const pool = vocabList.length >= 4 ? vocabList : VOCAB_LIST;
+  const pool = vocabList;
+  if (pool.length === 0) return [];
   const poolIds = new Set(pool.map((v) => v.id));
+
+  const extractPromptFromRow = (
+    tokens: ReturnType<typeof parseRowTokens>
+  ): { syllables: string[]; pictureId: PictureId } | null => {
+    const validPictures = tokens.filter(
+      (t): t is { id: string; type: 'picture'; pictureId: PictureId } =>
+        t.type === 'picture' && poolIds.has(t.pictureId)
+    );
+    if (validPictures.length === 0) return null;
+
+    const targetToken = validPictures[validPictures.length - 1];
+    const syllables = tokens
+      .filter((t) => t.id !== targetToken.id)
+      .map((t) =>
+        t.type === 'syllable' ? t.text : vocabMap[t.pictureId]?.word || ''
+      )
+      .filter(Boolean);
+
+    return {
+      syllables,
+      pictureId: targetToken.pictureId,
+    };
+  };
 
   let candidatePrompts: { syllables: string[]; pictureId: PictureId }[] = [];
 
   if (selectedLessonId === 'all') {
-    const lessonPrompts = lessons.flatMap((l) =>
-      l.rows.map((r) => ({ syllables: r.syllables, pictureId: r.pictureId }))
-    );
+    const lessonPrompts = lessons
+      .flatMap((l) => l.rows.map((r) => extractPromptFromRow(parseRowTokens(r))))
+      .filter((p): p is { syllables: string[]; pictureId: PictureId } => Boolean(p));
     const usedIds = new Set(lessonPrompts.map((p) => p.pictureId));
-    // Include extra/imported vocab cards not currently attached to any lesson row
     const extraVocabPrompts = pool
       .filter((v) => !usedIds.has(v.id))
       .map((v) => ({ syllables: [], pictureId: v.id }));
@@ -82,14 +106,12 @@ function buildQuestions(
   } else {
     const targetLesson = lessons.find((l) => l.id === selectedLessonId) || lessons[0];
     if (targetLesson) {
-      candidatePrompts = targetLesson.rows.map((r) => ({
-        syllables: r.syllables,
-        pictureId: r.pictureId,
-      }));
+      candidatePrompts = targetLesson.rows
+        .map((r) => extractPromptFromRow(parseRowTokens(r)))
+        .filter((p): p is { syllables: string[]; pictureId: PictureId } => Boolean(p));
     }
   }
 
-  // Fallback if selected lesson had no valid rows
   if (candidatePrompts.length === 0) {
     candidatePrompts = pool.map((v) => ({ syllables: [], pictureId: v.id }));
   }
@@ -107,7 +129,7 @@ function buildQuestions(
       .map((v) => v.id);
 
     const options = [row.pictureId, ...distractors]
-      .filter((id) => poolIds.has(id) || Boolean(VOCABULARY_ITEMS[id]) || id === row.pictureId)
+      .filter((id) => poolIds.has(id))
       .sort(() => Math.random() - 0.5);
 
     const questionType: SingleQuestionType =
@@ -144,7 +166,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   const [quizType, setQuizType] = useState<QuizType>('mixed');
   const [selectedLessonId, setSelectedLessonId] = useState<string>('all');
   const [questions, setQuestions] = useState<QuizQuestion[]>(() =>
-    buildQuestions(lessons, vocabList, 'mixed', 'all')
+    buildQuestions(lessons, vocabList, vocabMap, 'mixed', 'all')
   );
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<PictureId | null>(null);
@@ -167,7 +189,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   const targetVocab = useMemo(
     () =>
       currentQ
-        ? vocabMap[currentQ.targetId] || VOCABULARY_ITEMS[currentQ.targetId] || vocabList[0]
+        ? vocabMap[currentQ.targetId] || vocabList[0]
         : vocabList[0],
     [currentQ, vocabMap, vocabList]
   );
@@ -182,7 +204,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     const effectiveLessonId = nextLessonId ?? selectedLessonId;
     if (nextType) setQuizType(nextType);
     if (nextLessonId) setSelectedLessonId(nextLessonId);
-    setQuestions(buildQuestions(lessons, vocabList, effectiveType, effectiveLessonId));
+    setQuestions(buildQuestions(lessons, vocabList, vocabMap, effectiveType, effectiveLessonId));
     setCurrentIdx(0);
     setSelectedId(null);
     setWrongAttempts([]);
@@ -240,8 +262,14 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     }
   };
 
-  if (!currentQ) {
-    return null;
+  if (!currentQ || !targetVocab) {
+    return (
+      <div className="max-w-2xl mx-auto bg-white border border-stone-200 rounded-2xl p-8 text-center space-y-3 shadow-sm">
+        <p className="text-sm font-semibold text-stone-700">
+          មិនមានរូបភាពសម្រាប់លេងល្បែងទេ។ សូមនាំចូល ឬបន្ថែមរូបភាពនៅក្នុង «បង្កើតមេរៀន»។
+        </p>
+      </div>
+    );
   }
 
   const activeQuestionType = currentQ.questionType;
@@ -520,7 +548,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           {/* 4 Options Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {currentQ.options.map((optId) => {
-              const vocab = vocabMap[optId] || VOCABULARY_ITEMS[optId] || targetVocab;
+              const vocab = vocabMap[optId] || targetVocab;
               const isThisCorrect = isCorrect && optId === currentQ.targetId;
               const isThisWrong = wrongAttempts.includes(optId);
               const isThisSelected = selectedId === optId;

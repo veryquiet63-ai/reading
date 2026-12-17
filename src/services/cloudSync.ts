@@ -234,8 +234,15 @@ export async function ensureAndLoadCloudUser(
       const cloudStars = typeof data.totalStars === 'number' ? data.totalStars : 0;
 
       completedRowIds = clampStringList([...cloudRows, ...completedRowIds], 500);
-      hiddenVocabIds = clampStringList([...cloudHidden], 100);
+      hiddenVocabIds = clampStringList([...cloudHidden, ...localFallback.hiddenVocabIds], 100);
       totalStars = clampStars(Math.max(cloudStars, totalStars));
+
+      if (hiddenVocabIds.length > cloudHidden.length) {
+        await updateDoc(userRef, {
+          hiddenVocabIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
@@ -332,9 +339,12 @@ export async function ensureAndLoadCloudUser(
     }
   }
 
+  const hiddenSet = new Set(hiddenVocabIds);
+  cloudVocab = cloudVocab.filter((v) => !hiddenSet.has(v.id));
+
   const cloudVocabIds = new Set(cloudVocab.map((v) => v.id));
   for (const localVocab of localFallback.customVocab) {
-    if (!cloudVocabIds.has(localVocab.id)) {
+    if (!hiddenSet.has(localVocab.id) && !cloudVocabIds.has(localVocab.id)) {
       await saveCustomVocabDoc(uid, localVocab);
       cloudVocab.push(localVocab);
     }

@@ -28,6 +28,7 @@ import {
 } from '../utils/audio';
 import { PictureIllustration } from './PictureIllustration';
 import { VoiceRecorderControl } from './VoiceRecorderControl';
+import { isEncodedPicToken } from '../utils/rowTokens';
 
 type InspectorScope = AudioInspectorScope;
 type AudioStatusFilter = 'all' | 'recorded' | 'missing';
@@ -143,7 +144,9 @@ export const AudioInspectorModal: React.FC<AudioInspectorModalProps> = ({
       if (lesson.title.trim()) lessonSyllableSet.add(lesson.title.trim());
       lesson.rows.forEach((row) => {
         row.syllables.forEach((syl) => {
-          if (syl.trim()) lessonSyllableSet.add(syl.trim());
+          if (syl.trim() && !isEncodedPicToken(syl)) {
+            lessonSyllableSet.add(syl.trim());
+          }
         });
       });
     });

@@ -137,3 +137,12 @@ export interface PointerConfig {
   customImageDataUrl?: string;
 }
 
+export type TapBlendMode = 'manual' | 'auto-from-c' | 'auto-on-v';
+
+export interface CloudAppPreferences {
+  audioMode: AudioMode;
+  tableConsonantChars: string[];
+  tapBlendMode: TapBlendMode;
+  pointerConfig: PointerConfig;
+}
+

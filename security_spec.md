@@ -7,10 +7,10 @@
 4. On `/accessRequests/{userId}` creation, the requester must enforce `uid == request.auth.uid`, `email == request.auth.token.email`, `status == 'pending'`, and `reviewedBy == ''` (preventing self-approval).
 5. On `/accessRequests/{userId}` update, non-admin owners cannot update an already `'approved'` request, cannot alter `status` away from `'pending'`, and cannot alter `reviewedBy`; only the admin can update `['status', 'reviewedBy', 'updatedAt']`.
 6. PII (`email`, `displayName`, `photoURL`) in `/users/{userId}` is only readable (`get`) by the approved owning user; listing `/users` is denied.
-7. Subcollections `/users/{userId}/customLessons/{lessonId}`, `/users/{userId}/customVocab/{vocabId}`, and `/users/{userId}/customAudio/{audioId}` verify parent `/users/{userId}` exists and `ownerId == request.auth.uid`.
-8. All IDs (`userId`, `lessonId`, `vocabId`, `audioId`, `adminId`, `uid`, `ownerId`) must match `^[a-zA-Z0-9_\-]+$` and stay `<= 128` chars.
+7. Subcollections `/users/{userId}/customLessons/{lessonId}`, `/users/{userId}/customVocab/{vocabId}`, `/users/{userId}/customAudio/{audioId}`, and `/users/{userId}/appSettings/{settingId}` verify parent `/users/{userId}` exists and `ownerId == request.auth.uid`.
+8. All IDs (`userId`, `lessonId`, `vocabId`, `audioId`, `settingId`, `adminId`, `uid`, `ownerId`) must match `^[a-zA-Z0-9_\-]+$` and stay `<= 128` chars.
 9. `createdAt` is immutable and equals `request.time` on creation; `updatedAt` equals `request.time` on both creation and update.
-10. Unbounded arrays are prohibited (`completedRowIds.size() <= 500`, `hiddenVocabIds.size() <= 100`, `rows.size() <= 12`).
+10. Unbounded arrays and strings are prohibited (`completedRowIds.size() <= 500`, `hiddenVocabIds.size() <= 100`, `rows.size() <= 12`, `tableConsonantChars.size() == 4`, `pointerConfig.customImageDataUrl.size() <= 250000`).
 
 ## Dirty Dozen Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. Unauthenticated read/write to `/users/uid1` or `/accessRequests/uid1`.

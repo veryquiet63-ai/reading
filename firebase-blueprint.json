@@ -295,6 +295,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppPreferences": {
+      "title": "AppPreferences",
+      "description": "Synchronized user app preferences including pointer style, audio mode, 4-consonant table chars, and tap blend mode",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "audioMode": {
+          "type": "string",
+          "enum": ["both", "voice", "chime", "mute"],
+          "description": "Selected audio playback mode"
+        },
+        "tableConsonantChars": {
+          "type": "array",
+          "description": "Selected 4 Khmer consonants for the SyllableBlender quick table"
+        },
+        "tapBlendMode": {
+          "type": "string",
+          "enum": ["manual", "auto-from-c", "auto-on-v"],
+          "description": "SyllableBlender tap & pointer jump behavior"
+        },
+        "pointerConfig": {
+          "type": "object",
+          "description": "Pointer cursor appearance, size, rotation, and optional custom image"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "audioMode",
+        "tableConsonantChars",
+        "tapBlendMode",
+        "pointerConfig",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -317,6 +368,10 @@
     "/users/{userId}/customAudio/{audioId}": {
       "schema": { "$ref": "#/entities/CustomAudioItem" },
       "description": "Custom recorded or uploaded audio clips for syllables, consonants, and vowels"
+    },
+    "/users/{userId}/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppPreferences" },
+      "description": "Synchronized pointer appearance and reading/blending preferences owned by the approved user"
     }
   }
 }

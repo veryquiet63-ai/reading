@@ -83,66 +83,71 @@ const VALID_SHAPES = new Set<PointerShapeId>([
   'custom_image',
 ]);
 
+export function normalizePointerConfig(raw: unknown): PointerConfig {
+  if (!raw || typeof raw !== 'object') return DEFAULT_POINTER_CONFIG;
+  const parsed = raw as Partial<PointerConfig>;
+  const shapeId =
+    parsed.shapeId && VALID_SHAPES.has(parsed.shapeId)
+      ? parsed.shapeId
+      : DEFAULT_POINTER_CONFIG.shapeId;
+
+  const customImageDataUrl =
+    typeof parsed.customImageDataUrl === 'string' &&
+    parsed.customImageDataUrl.startsWith('data:image/') &&
+    parsed.customImageDataUrl.length <= 250000
+      ? parsed.customImageDataUrl
+      : undefined;
+
+  const sizePx =
+    typeof parsed.sizePx === 'number' && Number.isFinite(parsed.sizePx)
+      ? clampPointerSizePx(parsed.sizePx)
+      : LEGACY_POINTER_SIZE_PX[
+          parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
+            ? parsed.size
+            : DEFAULT_POINTER_CONFIG.size
+        ];
+
+  return {
+    enabled:
+      typeof parsed.enabled === 'boolean'
+        ? parsed.enabled
+        : DEFAULT_POINTER_CONFIG.enabled,
+    shapeId:
+      shapeId === 'custom_image' && !customImageDataUrl
+        ? DEFAULT_POINTER_CONFIG.shapeId
+        : shapeId,
+    skinColor:
+      typeof parsed.skinColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(parsed.skinColor)
+        ? parsed.skinColor
+        : DEFAULT_POINTER_CONFIG.skinColor,
+    accentColor:
+      typeof parsed.accentColor === 'string' &&
+      /^#[0-9A-Fa-f]{6}$/.test(parsed.accentColor)
+        ? parsed.accentColor
+        : DEFAULT_POINTER_CONFIG.accentColor,
+    size: sizePx <= 32 ? 'sm' : sizePx <= 50 ? 'md' : 'lg',
+    sizePx,
+    rotationDeg:
+      typeof parsed.rotationDeg === 'number' && Number.isFinite(parsed.rotationDeg)
+        ? Math.max(-45, Math.min(45, Math.round(parsed.rotationDeg)))
+        : DEFAULT_POINTER_CONFIG.rotationDeg,
+    flipX:
+      typeof parsed.flipX === 'boolean'
+        ? parsed.flipX
+        : DEFAULT_POINTER_CONFIG.flipX,
+    showTapHalo:
+      typeof parsed.showTapHalo === 'boolean'
+        ? parsed.showTapHalo
+        : DEFAULT_POINTER_CONFIG.showTapHalo,
+    ...(customImageDataUrl ? { customImageDataUrl } : {}),
+  };
+}
+
 export function loadPointerConfig(): PointerConfig {
   try {
     const raw = localStorage.getItem(POINTER_STORAGE_KEY);
     if (!raw) return DEFAULT_POINTER_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<PointerConfig>;
-    const shapeId =
-      parsed.shapeId && VALID_SHAPES.has(parsed.shapeId)
-        ? parsed.shapeId
-        : DEFAULT_POINTER_CONFIG.shapeId;
-
-    const customImageDataUrl =
-      typeof parsed.customImageDataUrl === 'string' &&
-      parsed.customImageDataUrl.startsWith('data:image/')
-        ? parsed.customImageDataUrl
-        : undefined;
-
-    return {
-      enabled:
-        typeof parsed.enabled === 'boolean'
-          ? parsed.enabled
-          : DEFAULT_POINTER_CONFIG.enabled,
-      shapeId:
-        shapeId === 'custom_image' && !customImageDataUrl
-          ? DEFAULT_POINTER_CONFIG.shapeId
-          : shapeId,
-      skinColor:
-        typeof parsed.skinColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(parsed.skinColor)
-          ? parsed.skinColor
-          : DEFAULT_POINTER_CONFIG.skinColor,
-      accentColor:
-        typeof parsed.accentColor === 'string' &&
-        /^#[0-9A-Fa-f]{6}$/.test(parsed.accentColor)
-          ? parsed.accentColor
-          : DEFAULT_POINTER_CONFIG.accentColor,
-      size:
-        parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
-          ? parsed.size
-          : DEFAULT_POINTER_CONFIG.size,
-      sizePx:
-        typeof parsed.sizePx === 'number' && Number.isFinite(parsed.sizePx)
-          ? clampPointerSizePx(parsed.sizePx)
-          : LEGACY_POINTER_SIZE_PX[
-              parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
-                ? parsed.size
-                : DEFAULT_POINTER_CONFIG.size
-            ],
-      rotationDeg:
-        typeof parsed.rotationDeg === 'number' && Number.isFinite(parsed.rotationDeg)
-          ? Math.max(-45, Math.min(45, Math.round(parsed.rotationDeg)))
-          : DEFAULT_POINTER_CONFIG.rotationDeg,
-      flipX:
-        typeof parsed.flipX === 'boolean'
-          ? parsed.flipX
-          : DEFAULT_POINTER_CONFIG.flipX,
-      showTapHalo:
-        typeof parsed.showTapHalo === 'boolean'
-          ? parsed.showTapHalo
-          : DEFAULT_POINTER_CONFIG.showTapHalo,
-      customImageDataUrl,
-    };
+    return normalizePointerConfig(JSON.parse(raw));
   } catch {
     return DEFAULT_POINTER_CONFIG;
   }

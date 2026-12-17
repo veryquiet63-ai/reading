@@ -126,6 +126,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPointerConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['enabled', 'shapeId', 'skinColor', 'accentColor', 'size', 'sizePx', 'rotationDeg', 'flipX', 'showTapHalo'])
+        && cfg.keys().hasOnly(['enabled', 'shapeId', 'skinColor', 'accentColor', 'size', 'sizePx', 'rotationDeg', 'flipX', 'showTapHalo', 'customImageDataUrl'])
+        && cfg.enabled is bool
+        && cfg.shapeId in ['hand_classic', 'hand_gloved', 'magic_wand', 'pencil_tip', 'bamboo_stick', 'cute_arrow', 'custom_image']
+        && cfg.skinColor is string && cfg.skinColor.size() <= 20
+        && cfg.accentColor is string && cfg.accentColor.size() <= 20
+        && cfg.size in ['sm', 'md', 'lg']
+        && cfg.sizePx is int && cfg.sizePx >= 20 && cfg.sizePx <= 120
+        && cfg.rotationDeg is int && cfg.rotationDeg >= -45 && cfg.rotationDeg <= 45
+        && cfg.flipX is bool
+        && cfg.showTapHalo is bool
+        && (!('customImageDataUrl' in cfg) || (cfg.customImageDataUrl is string && cfg.customImageDataUrl.size() <= 250000));
+    }
+
+    function isValidAppPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'audioMode', 'tableConsonantChars', 'tapBlendMode', 'pointerConfig', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'audioMode', 'tableConsonantChars', 'tapBlendMode', 'pointerConfig', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.audioMode in ['both', 'voice', 'chime', 'mute']
+        && data.tableConsonantChars is list && data.tableConsonantChars.size() == 4
+        && data.tableConsonantChars[0] is string && data.tableConsonantChars[0].size() >= 1 && data.tableConsonantChars[0].size() <= 12
+        && data.tapBlendMode in ['manual', 'auto-from-c', 'auto-on-v']
+        && isValidPointerConfig(data.pointerConfig)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isOwner(adminId);
       allow list, write: if false;
@@ -255,6 +286,30 @@ service cloud.firestore {
           && isApprovedUser(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(audioId) && isOwner(userId) && isApprovedUser(userId);
+      }
+
+      match /appSettings/{settingId} {
+        allow get: if isValidId(userId) && isValidId(settingId) && isOwner(userId) && isApprovedUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId);
+        allow create: if isValidId(userId)
+          && isValidId(settingId)
+          && isOwner(userId)
+          && isValidAppPreferences(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(settingId)
+          && isOwner(userId)
+          && isValidAppPreferences(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['audioMode', 'tableConsonantChars', 'tapBlendMode', 'pointerConfig', 'updatedAt'])
+          && isApprovedUser(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId) && isValidId(settingId) && isOwner(userId) && isApprovedUser(userId);
       }
     }
   }

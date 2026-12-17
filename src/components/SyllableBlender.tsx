@@ -19,6 +19,7 @@ import {
   ConsonantSeries,
   CustomAudioItem,
   PointerConfig,
+  TapBlendMode,
   VocabItem,
 } from '../types/reading';
 import {
@@ -51,11 +52,14 @@ interface SyllableBlenderProps {
   onTogglePointerEnabled: () => void;
   onOpenPointerCustomizer: () => void;
   onChangePointerSize?: (sizePx: number) => void;
+  tableConsonantChars?: string[];
+  onChangeTableConsonantChars?: React.Dispatch<React.SetStateAction<string[]>>;
+  tapBlendMode?: TapBlendMode;
+  onChangeTapBlendMode?: (mode: TapBlendMode) => void;
 }
 
 type SeriesFilter = 'all' | '1' | '2';
 type ChartScope = 'core' | 'all';
-type TapBlendMode = 'manual' | 'auto-from-c' | 'auto-on-v';
 
 const DEFAULT_S1_TABLE = ['ក', 'ខ', 'ច', 'ឆ'];
 const TABLE_4_STORAGE_KEY = 'khmer_blender_table_4_chars';
@@ -115,16 +119,25 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   onTogglePointerEnabled,
   onOpenPointerCustomizer,
   onChangePointerSize,
+  tableConsonantChars: controlledTableChars,
+  onChangeTableConsonantChars,
+  tapBlendMode: controlledTapBlendMode,
+  onChangeTapBlendMode,
 }) => {
   const [selectedConsonant, setSelectedConsonant] = useState('ក');
   const [selectedVowel, setSelectedVowel] = useState('ា');
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('all');
   const [vowelSeries, setVowelSeries] = useState<ConsonantSeries>(1);
   const [chartScope, setChartScope] = useState<ChartScope>('core');
-  const [tapBlendMode, setTapBlendMode] = useState<TapBlendMode>(loadSavedTapBlendMode);
-  const [tableConsonantChars, setTableConsonantChars] = useState<string[]>(
+  const [localTapBlendMode, setLocalTapBlendMode] =
+    useState<TapBlendMode>(loadSavedTapBlendMode);
+  const [localTableConsonantChars, setLocalTableConsonantChars] = useState<string[]>(
     loadSavedTableFourChars
   );
+  const tapBlendMode = controlledTapBlendMode ?? localTapBlendMode;
+  const setTapBlendMode = onChangeTapBlendMode ?? setLocalTapBlendMode;
+  const tableConsonantChars = controlledTableChars ?? localTableConsonantChars;
+  const setTableConsonantChars = onChangeTableConsonantChars ?? setLocalTableConsonantChars;
   const [isEditingTable4, setIsEditingTable4] = useState(false);
   const [isPickingTableVowel, setIsPickingTableVowel] = useState(false);
   const [activeTableSlot, setActiveTableSlot] = useState(0);

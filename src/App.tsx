@@ -27,6 +27,7 @@ import {
   CustomAudioKind,
   PointerConfig,
   ReadingLesson,
+  TapBlendMode,
   VocabCategory,
   VocabItem,
 } from './types/reading';
@@ -69,12 +70,18 @@ import {
   fetchMyAccessRequest,
   isAdminUser,
   listAllAccessRequests,
+  normalizeTableFourChars,
+  normalizeTapBlendMode,
   reviewAccessRequest,
   saveCustomAudioDoc,
   saveCustomLessonDoc,
   saveCustomVocabDoc,
+  saveUserPreferencesDoc,
   saveUserProgressDoc,
   submitOrUpdateAccessRequest,
+  subscribeAllAccessRequests,
+  subscribeCloudUserSync,
+  subscribeMyAccessRequest,
 } from './services/cloudSync';
 
 const STORAGE_KEYS = {
@@ -87,6 +94,9 @@ const STORAGE_KEYS = {
   pendingNote: 'aan_sabay_pending_request_note_v1',
   pendingAuto: 'aan_sabay_pending_request_auto_v1',
   audioMode: 'aan_sabay_audio_mode_v1',
+  tableFourChars: 'khmer_blender_table_4_chars',
+  tapBlendMode: 'khmer_blender_tap_mode_v1',
+  syncedUid: 'aan_sabay_synced_uid_v1',
 };
 
 const NAV_ITEMS: {
@@ -150,6 +160,21 @@ export default function App() {
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [pointerConfig, setPointerConfig] = useState<PointerConfig>(loadPointerConfig);
   const [pointerModalOpen, setPointerModalOpen] = useState(false);
+  const [tableConsonantChars, setTableConsonantChars] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.tableFourChars);
+      return saved ? normalizeTableFourChars(JSON.parse(saved)) : normalizeTableFourChars(null);
+    } catch {
+      return normalizeTableFourChars(null);
+    }
+  });
+  const [tapBlendMode, setTapBlendMode] = useState<TapBlendMode>(() => {
+    try {
+      return normalizeTapBlendMode(localStorage.getItem(STORAGE_KEYS.tapBlendMode));
+    } catch {
+      return 'manual';
+    }
+  });
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -212,6 +237,12 @@ export default function App() {
     customLessons,
     customVocab,
     customAudio,
+    preferences: {
+      audioMode,
+      tableConsonantChars,
+      tapBlendMode,
+      pointerConfig,
+    },
   });
   latestLocalRef.current = {
     completedRowIds,
@@ -220,9 +251,17 @@ export default function App() {
     customLessons,
     customVocab,
     customAudio,
+    preferences: {
+      audioMode,
+      tableConsonantChars,
+      tapBlendMode,
+      pointerConfig,
+    },
   };
 
   const lastSavedProgressSignature = useRef<string>('');
+  const lastSavedPrefsSignature = useRef<string>('');
+  const prefsExistRef = useRef<boolean>(false);
   const authEpochRef = useRef<number>(0);
   const preferAccountSelectRef = useRef<boolean>(false);
   const pendingNoteRef = useRef<string>(
@@ -278,19 +317,45 @@ export default function App() {
   };
 
   const loadCloudBundleForUser = async (targetUser: User, epoch?: number) => {
-    const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current);
+    let prevSyncedUid: string | null = null;
+    try {
+      prevSyncedUid = localStorage.getItem(STORAGE_KEYS.syncedUid);
+    } catch {
+      // ignore storage errors
+    }
+    const canSeedFromLocal = !prevSyncedUid || prevSyncedUid === targetUser.uid;
+    const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current, {
+      canSeedFromLocal,
+    });
     if (epoch !== undefined && authEpochRef.current !== epoch) return;
-    setCompletedRowIds((prev) => Array.from(new Set([...prev, ...bundle.completedRowIds])));
-    setHiddenVocabIds((prev) => Array.from(new Set([...prev, ...bundle.hiddenVocabIds])));
-    setTotalStars((prev) => Math.max(prev, bundle.totalStars));
-    setCustomLessons(bundle.customLessons);
-    setCustomVocab(bundle.customVocab);
-    setCustomAudio(bundle.customAudio);
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.syncedUid, targetUser.uid);
+    } catch {
+      // ignore storage errors
+    }
+
     lastSavedProgressSignature.current = JSON.stringify({
       completedRowIds: bundle.completedRowIds,
       hiddenVocabIds: bundle.hiddenVocabIds,
       totalStars: bundle.totalStars,
     });
+    setCompletedRowIds(bundle.completedRowIds);
+    setHiddenVocabIds(bundle.hiddenVocabIds);
+    setTotalStars(bundle.totalStars);
+    setCustomLessons(bundle.customLessons);
+    setCustomVocab(bundle.customVocab);
+    setCustomAudio(bundle.customAudio);
+
+    if (bundle.preferences) {
+      lastSavedPrefsSignature.current = JSON.stringify(bundle.preferences);
+      prefsExistRef.current = true;
+      setAudioMode(bundle.preferences.audioMode);
+      setTableConsonantChars(bundle.preferences.tableConsonantChars);
+      setTapBlendMode(bundle.preferences.tapBlendMode);
+      setPointerConfig(bundle.preferences.pointerConfig);
+    }
+
     setIsCloudLoaded(true);
     setAuthMessage('');
   };
@@ -315,6 +380,8 @@ export default function App() {
         setAdminRequests([]);
         setAdminModalOpen(false);
         lastSavedProgressSignature.current = '';
+        lastSavedPrefsSignature.current = '';
+        prefsExistRef.current = false;
         return;
       }
 
@@ -322,21 +389,11 @@ export default function App() {
         clearPendingRequestStorage();
         setCheckingAccess(false);
         setAccessRequest(null);
-        // Load user bundle and admin requests concurrently in the background
         void loadCloudBundleForUser(nextUser, epoch).catch((err) => {
           if (authEpochRef.current !== epoch) return;
           console.error('Cloud load error:', err);
           setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
         });
-        void listAllAccessRequests()
-          .then((allRequests) => {
-            if (authEpochRef.current === epoch) {
-              setAdminRequests(allRequests);
-            }
-          })
-          .catch((err) => {
-            console.error('Admin requests load error:', err);
-          });
         return;
       }
 
@@ -388,6 +445,88 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  const userIsAdmin = isAdminUser(user);
+  const hasAppAccess = Boolean(
+    authReady && user && (userIsAdmin || accessRequest?.status === 'approved')
+  );
+
+  // Real-time multi-device Firestore listeners for user data, lessons, vocab, audio, and settings
+  useEffect(() => {
+    if (!hasAppAccess || !user || !isCloudLoaded) return;
+    const unsubscribe = subscribeCloudUserSync(user.uid, {
+      onProgress: (progress) => {
+        const sig = JSON.stringify(progress);
+        if (sig === lastSavedProgressSignature.current) return;
+        lastSavedProgressSignature.current = sig;
+        setCompletedRowIds(progress.completedRowIds);
+        setHiddenVocabIds(progress.hiddenVocabIds);
+        setTotalStars(progress.totalStars);
+      },
+      onLessons: (lessons) => {
+        setCustomLessons(lessons);
+      },
+      onVocab: (vocab) => {
+        setCustomVocab(vocab);
+      },
+      onAudio: (audio) => {
+        setCustomAudio(audio);
+      },
+      onPreferences: (prefs) => {
+        const sig = JSON.stringify(prefs);
+        prefsExistRef.current = true;
+        if (sig === lastSavedPrefsSignature.current) return;
+        lastSavedPrefsSignature.current = sig;
+        setAudioMode(prefs.audioMode);
+        setTableConsonantChars(prefs.tableConsonantChars);
+        setTapBlendMode(prefs.tapBlendMode);
+        setPointerConfig(prefs.pointerConfig);
+      },
+      onError: (err) => {
+        console.error('Live sync error:', err);
+      },
+    });
+    return unsubscribe;
+  }, [hasAppAccess, user, isCloudLoaded]);
+
+  // Real-time admin approval queue across all Admin devices
+  useEffect(() => {
+    if (!authReady || !user || !userIsAdmin) return;
+    const unsubscribe = subscribeAllAccessRequests(
+      (items) => {
+        setAdminRequests(items);
+      },
+      (err) => {
+        console.error('Admin live sync error:', err);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, user, userIsAdmin]);
+
+  // Real-time access approval status listener while waiting on AccessGate
+  useEffect(() => {
+    if (!authReady || !user || userIsAdmin || accessRequest?.status === 'approved') return;
+    const currentEpoch = authEpochRef.current;
+    const unsubscribe = subscribeMyAccessRequest(
+      user.uid,
+      (latest) => {
+        if (authEpochRef.current !== currentEpoch) return;
+        if (!latest) return;
+        setAccessRequest(latest);
+        if (latest.status === 'approved') {
+          clearPendingRequestStorage();
+          setCheckingAccess(false);
+          void loadCloudBundleForUser(user, currentEpoch).catch((err) => {
+            console.error('Cloud load error:', err);
+          });
+        }
+      },
+      (err) => {
+        console.error('Access request live sync error:', err);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, user, userIsAdmin, accessRequest?.status]);
+
   useEffect(() => {
     if (!authReady || !user || !isCloudLoaded) return;
     const signature = JSON.stringify({
@@ -405,10 +544,35 @@ export default function App() {
         .catch((err) => {
           console.error('Cloud save progress error:', err);
         });
-    }, 1000);
+    }, 500);
 
     return () => window.clearTimeout(timer);
   }, [authReady, user, isCloudLoaded, completedRowIds, hiddenVocabIds, totalStars]);
+
+  useEffect(() => {
+    if (!authReady || !user || !isCloudLoaded) return;
+    const prefs = {
+      audioMode,
+      tableConsonantChars,
+      tapBlendMode,
+      pointerConfig,
+    };
+    const signature = JSON.stringify(prefs);
+    if (signature === lastSavedPrefsSignature.current) return;
+
+    const timer = window.setTimeout(() => {
+      saveUserPreferencesDoc(user.uid, prefs, { knownExists: prefsExistRef.current })
+        .then(() => {
+          prefsExistRef.current = true;
+          lastSavedPrefsSignature.current = signature;
+        })
+        .catch((err) => {
+          console.error('Cloud save preferences error:', err);
+        });
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, isCloudLoaded, audioMode, tableConsonantChars, tapBlendMode, pointerConfig]);
 
   const { vocabMap, vocabList } = useMemo(() => {
     const map: Record<string, VocabItem> = { ...BUILT_IN_VOCABULARY };
@@ -533,6 +697,22 @@ export default function App() {
     savePointerConfig(pointerConfig);
   }, [pointerConfig]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.tableFourChars, JSON.stringify(tableConsonantChars));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [tableConsonantChars]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.tapBlendMode, tapBlendMode);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [tapBlendMode]);
+
   const handleTogglePointerEnabled = () => {
     setPointerConfig((prev) => ({ ...prev, enabled: !prev.enabled }));
   };
@@ -584,6 +764,23 @@ export default function App() {
     preferAccountSelectRef.current = true;
     try {
       await signOutUser();
+      try {
+        localStorage.removeItem(STORAGE_KEYS.syncedUid);
+        localStorage.removeItem(STORAGE_KEYS.customLessons);
+        localStorage.removeItem(STORAGE_KEYS.customVocab);
+        localStorage.removeItem(STORAGE_KEYS.customAudio);
+        localStorage.removeItem(STORAGE_KEYS.hiddenVocabIds);
+        localStorage.removeItem(STORAGE_KEYS.completedRows);
+        localStorage.removeItem(STORAGE_KEYS.totalStars);
+      } catch {
+        // ignore storage errors
+      }
+      setCustomLessons([]);
+      setCustomVocab([]);
+      setCustomAudio([]);
+      setHiddenVocabIds([]);
+      setCompletedRowIds([]);
+      setTotalStars(0);
     } finally {
       setAuthBusy(false);
     }
@@ -687,11 +884,9 @@ export default function App() {
   };
 
   const handleMarkRowCompleted = (rowId: string) => {
-    setCompletedRowIds((prev) => {
-      if (prev.includes(rowId)) return prev;
-      setTotalStars((s) => s + 1);
-      return [...prev, rowId];
-    });
+    if (completedRowIds.includes(rowId)) return;
+    setCompletedRowIds((prev) => (prev.includes(rowId) ? prev : [...prev, rowId]));
+    setTotalStars((s) => s + 1);
   };
 
   const handleResetLessonProgress = (lessonId: string) => {
@@ -979,10 +1174,6 @@ export default function App() {
     }
   };
 
-  const userIsAdmin = isAdminUser(user);
-  const hasAppAccess = Boolean(
-    authReady && user && (userIsAdmin || accessRequest?.status === 'approved')
-  );
   const pendingApprovalCount = adminRequests.filter((r) => r.status === 'pending').length;
 
   if (!hasAppAccess) {
@@ -1181,6 +1372,10 @@ export default function App() {
             onTogglePointerEnabled={handleTogglePointerEnabled}
             onOpenPointerCustomizer={() => setPointerModalOpen(true)}
             onChangePointerSize={handleChangePointerSize}
+            tableConsonantChars={tableConsonantChars}
+            onChangeTableConsonantChars={setTableConsonantChars}
+            tapBlendMode={tapBlendMode}
+            onChangeTapBlendMode={setTapBlendMode}
           />
         )}
 

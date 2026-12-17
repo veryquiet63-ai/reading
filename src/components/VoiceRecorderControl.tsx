@@ -3,6 +3,7 @@ import {
   Check,
   Mic,
   Scissors,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -12,6 +13,7 @@ import {
   decodeAudioToMono,
   DecodedAudioClip,
   encodeSamplesToWavDataUrl,
+  enhanceSpeechSamples,
   getSupportedAudioMimeType,
   MAX_AUDIO_DATA_URL_LENGTH,
   playCustomAudioDataUrl,
@@ -39,23 +41,37 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Expandable Trim / Volume Editor State
+  // Expandable Trim / Volume / Clarity Editor State
   const [showEditor, setShowEditor] = useState(false);
   const [decodedClip, setDecodedClip] = useState<DecodedAudioClip | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [gainBoost, setGainBoost] = useState(1);
+  const [clarityEnhance, setClarityEnhance] = useState(true);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const meterCtxRef = useRef<AudioContext | null>(null);
+  const meterRafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
   const autoStopRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const cleanupRecordingHandles = () => {
+    if (meterRafRef.current !== null) {
+      window.cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    if (meterCtxRef.current) {
+      meterCtxRef.current.close().catch(() => {});
+      meterCtxRef.current = null;
+    }
+    setMicLevel(0);
+
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -85,6 +101,40 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
     }
   }, [audioDataUrl]);
 
+  const startLiveMicMeter = (stream: MediaStream) => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      meterCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.55;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const updateMeter = () => {
+        if (!meterCtxRef.current) return;
+        analyser.getByteTimeDomainData(data);
+        let sq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const norm = (data[i] - 128) / 128;
+          sq += norm * norm;
+        }
+        const rms = Math.sqrt(sq / data.length);
+        setMicLevel(Math.min(1, rms * 4.2));
+        meterRafRef.current = window.requestAnimationFrame(updateMeter);
+      };
+      meterRafRef.current = window.requestAnimationFrame(updateMeter);
+    } catch {
+      // Ignore optional meter failures on restricted browsers
+    }
+  };
+
   const handleStartRecording = async () => {
     if (isRecording || isProcessing) return;
     setErrorMsg('');
@@ -102,13 +152,28 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            sampleRate: { ideal: 48000 },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
       streamRef.current = stream;
       chunksRef.current = [];
+      startLiveMicMeter(stream);
 
       const mimeType = getSupportedAudioMimeType();
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
         : new MediaRecorder(stream);
 
       recorderRef.current = recorder;
@@ -144,7 +209,7 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
         }
       };
 
-      recorder.start(150);
+      recorder.start(100);
       setIsRecording(true);
       setElapsedMs(0);
 
@@ -229,6 +294,7 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
       setTrimStart(0);
       setTrimEnd(Number(clip.durationSec.toFixed(2)));
       setGainBoost(1);
+      setClarityEnhance(true);
       setShowEditor(true);
     } catch {
       setErrorMsg('មិនអាចកែប្រវែងឯកសារសំឡេងនេះបានទេ (សូមថតសំឡេងថ្មី)។');
@@ -237,29 +303,36 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
     }
   };
 
-  const buildEditedDataUrl = (): string | null => {
+  const buildEditedDataUrl = async (): Promise<string | null> => {
     if (!decodedClip) return null;
     const safeEnd = Math.max(trimStart + 0.2, trimEnd);
+    let workingSamples = decodedClip.samples;
+    if (clarityEnhance) {
+      workingSamples = await enhanceSpeechSamples(
+        decodedClip.samples,
+        decodedClip.sampleRate
+      );
+    }
     const { dataUrl } = encodeSamplesToWavDataUrl(
-      decodedClip.samples,
+      workingSamples,
       decodedClip.sampleRate,
       trimStart,
       safeEnd,
-      false,
+      clarityEnhance,
       gainBoost
     );
     return dataUrl;
   };
 
-  const handlePreviewEdited = () => {
-    const editedUrl = buildEditedDataUrl();
+  const handlePreviewEdited = async () => {
+    const editedUrl = await buildEditedDataUrl();
     if (!editedUrl) return;
     setIsPlaying(true);
     playCustomAudioDataUrl(editedUrl, 1, () => setIsPlaying(false));
   };
 
-  const handleApplyTrim = () => {
-    const editedUrl = buildEditedDataUrl();
+  const handleApplyTrim = async () => {
+    const editedUrl = await buildEditedDataUrl();
     if (!editedUrl || editedUrl.length > MAX_AUDIO_DATA_URL_LENGTH) {
       setErrorMsg('សំឡេងវែងពេក សូមកាត់ឱ្យខ្លីបន្តិចទៀត។');
       return;
@@ -289,16 +362,31 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
 
       <div className="flex flex-wrap items-center gap-1.5">
         {isRecording ? (
-          <button
-            type="button"
-            onClick={handleStopRecording}
-            className={`${
-              compact ? 'min-h-[34px] px-2.5 py-1 text-xs' : 'min-h-[38px] px-3 py-1.5 text-xs'
-            } rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
-          >
-            <Square className="w-3.5 h-3.5 fill-current" />
-            <span className="tabular-nums">ឈប់ថត ({elapsedSecondsLabel})</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStopRecording}
+              className={`${
+                compact ? 'min-h-[34px] px-2.5 py-1 text-xs' : 'min-h-[38px] px-3 py-1.5 text-xs'
+              } rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span className="tabular-nums">ឈប់ថត ({elapsedSecondsLabel})</span>
+            </button>
+
+            <div
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200"
+              aria-label="កម្រិតសំឡេងមីក្រូហ្វូន"
+            >
+              <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse shrink-0" />
+              <div className="w-16 h-2 rounded-full bg-rose-200/80 overflow-hidden">
+                <div
+                  className="h-full bg-rose-600 transition-[width] duration-75"
+                  style={{ width: `${Math.max(8, Math.round(micLevel * 100))}%` }}
+                />
+              </div>
+            </div>
+          </div>
         ) : (
           <button
             type="button"
@@ -446,8 +534,22 @@ export const VoiceRecorderControl: React.FC<VoiceRecorderControlProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-stone-600 font-medium">កម្រិតសំឡេង៖</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={clarityEnhance}
+                onClick={() => setClarityEnhance((prev) => !prev)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors inline-flex items-center gap-1 ${
+                  clarityEnhance
+                    ? 'bg-pink-600 text-white border-pink-600'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>សំឡេងច្បាស់ &amp; កាត់រំខាន</span>
+              </button>
+
+              <span className="text-[11px] text-stone-600 font-medium ml-1">កម្រិត៖</span>
               {[1, 1.35, 1.75].map((lvl) => (
                 <button
                   key={lvl}

@@ -9,7 +9,8 @@ let cachedVoices: SpeechSynthesisVoice[] = [];
 let voicesListenerAttached = false;
 
 export const MAX_AUDIO_DATA_URL_LENGTH = 350000;
-const TARGET_SAMPLE_RATE = 16000;
+const TARGET_SAMPLE_RATE = 22050;
+const FALLBACK_SAMPLE_RATE = 16000;
 const MAX_CLIP_SECONDS = 6.5;
 
 const KHMER_VOWEL_SPOKEN_S1: Record<string, string> = {
@@ -494,7 +495,7 @@ export interface DecodedAudioClip {
   durationSec: number;
 }
 
-function resampleMono(
+function resampleMonoLinear(
   input: Float32Array,
   fromRate: number,
   toRate: number
@@ -512,6 +513,161 @@ function resampleMono(
     output[i] = s0 + (s1 - s0) * frac;
   }
   return output;
+}
+
+function removeDcOffset(samples: Float32Array): Float32Array {
+  if (samples.length === 0) return samples;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    sum += samples[i];
+  }
+  const mean = sum / samples.length;
+  if (Math.abs(mean) < 1e-5) return samples;
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = samples[i] - mean;
+  }
+  return out;
+}
+
+function applySoftNoiseGateAndFades(
+  samples: Float32Array,
+  sampleRate: number,
+  reduceNoise = true
+): Float32Array {
+  const len = samples.length;
+  if (len === 0) return samples;
+
+  const out = new Float32Array(samples);
+
+  if (reduceNoise && len > sampleRate * 0.15) {
+    const frameSize = Math.max(64, Math.floor(sampleRate * 0.02)); // 20ms frames
+    const frameCount = Math.ceil(len / frameSize);
+    const frameRms = new Float32Array(frameCount);
+
+    for (let f = 0; f < frameCount; f++) {
+      const start = f * frameSize;
+      const end = Math.min(len, start + frameSize);
+      let sq = 0;
+      for (let i = start; i < end; i++) {
+        sq += out[i] * out[i];
+      }
+      frameRms[f] = Math.sqrt(sq / Math.max(1, end - start));
+    }
+
+    const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+    const floorIdx = Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.15));
+    const noiseFloor = sortedRms[floorIdx];
+    const peakRms = sortedRms[sortedRms.length - 1] || 0;
+
+    // Only gate when there is meaningful speech above a subtle noise floor
+    if (peakRms > 0.015 && noiseFloor > 0 && noiseFloor < peakRms * 0.35) {
+      const openThresh = Math.max(noiseFloor * 2.2, peakRms * 0.07);
+      let envelope = 1;
+      for (let f = 0; f < frameCount; f++) {
+        const targetGain =
+          frameRms[f] >= openThresh
+            ? 1
+            : Math.max(0.18, (frameRms[f] / Math.max(1e-6, openThresh)) * 0.85);
+
+        const start = f * frameSize;
+        const end = Math.min(len, start + frameSize);
+        const coeff = targetGain > envelope ? 0.28 : 0.08;
+        for (let i = start; i < end; i++) {
+          envelope += (targetGain - envelope) * coeff;
+          out[i] *= envelope;
+        }
+      }
+    }
+  }
+
+  // Smooth fade-in (12ms) & fade-out (22ms) to eliminate clicks/pops at boundaries
+  const fadeInSamples = Math.min(Math.floor(len * 0.25), Math.floor(sampleRate * 0.012));
+  const fadeOutSamples = Math.min(Math.floor(len * 0.25), Math.floor(sampleRate * 0.022));
+  for (let i = 0; i < fadeInSamples; i++) {
+    out[i] *= i / Math.max(1, fadeInSamples);
+  }
+  for (let i = 0; i < fadeOutSamples; i++) {
+    const idx = len - 1 - i;
+    out[idx] *= i / Math.max(1, fadeOutSamples);
+  }
+
+  return out;
+}
+
+export async function enhanceSpeechSamples(
+  samples: Float32Array,
+  sampleRate: number
+): Promise<Float32Array> {
+  const dcCleaned = removeDcOffset(samples);
+
+  const OfflineCtx =
+    typeof window !== 'undefined'
+      ? window.OfflineAudioContext ||
+        (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+          .webkitOfflineAudioContext
+      : undefined;
+
+  if (!OfflineCtx || dcCleaned.length < 64) {
+    return applySoftNoiseGateAndFades(dcCleaned, sampleRate, true);
+  }
+
+  try {
+    const offline = new OfflineCtx(1, dcCleaned.length, sampleRate);
+    const audioBuf = offline.createBuffer(1, dcCleaned.length, sampleRate);
+    audioBuf.copyToChannel(new Float32Array(dcCleaned), 0);
+
+    const source = offline.createBufferSource();
+    source.buffer = audioBuf;
+
+    // 1. High-pass filter cuts mic wind, handling thumps, and low rumble < 90 Hz
+    const highpass = offline.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 90;
+    highpass.Q.value = 0.707;
+
+    // 2. Gentle cut at 280 Hz reduces boxy/muddy room resonance
+    const mudCut = offline.createBiquadFilter();
+    mudCut.type = 'peaking';
+    mudCut.frequency.value = 280;
+    mudCut.Q.value = 1.1;
+    mudCut.gain.value = -2.2;
+
+    // 3. Speech presence boost at 3.1 kHz sharpens Khmer consonants & vowels
+    const clarityBoost = offline.createBiquadFilter();
+    clarityBoost.type = 'peaking';
+    clarityBoost.frequency.value = 3100;
+    clarityBoost.Q.value = 0.9;
+    clarityBoost.gain.value = 3.6;
+
+    // 4. Air shelf adds crispness on mobile & tablet speakers
+    const airShelf = offline.createBiquadFilter();
+    airShelf.type = 'highshelf';
+    airShelf.frequency.value = 5800;
+    airShelf.gain.value = 2.0;
+
+    // 5. Gentle speech compressor evens out soft vs loud syllables
+    const compressor = offline.createDynamicsCompressor();
+    compressor.threshold.value = -21;
+    compressor.knee.value = 14;
+    compressor.ratio.value = 3.2;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.14;
+
+    source.connect(highpass);
+    highpass.connect(mudCut);
+    mudCut.connect(clarityBoost);
+    clarityBoost.connect(airShelf);
+    airShelf.connect(compressor);
+    compressor.connect(offline.destination);
+
+    source.start(0);
+    const rendered = await offline.startRendering();
+    const processed = new Float32Array(rendered.getChannelData(0));
+    return applySoftNoiseGateAndFades(processed, sampleRate, true);
+  } catch {
+    return applySoftNoiseGateAndFades(dcCleaned, sampleRate, true);
+  }
 }
 
 export async function decodeAudioToMono(source: Blob | string): Promise<DecodedAudioClip> {
@@ -540,7 +696,40 @@ export async function decodeAudioToMono(source: Blob | string): Promise<DecodedA
     }
   }
 
-  const resampled = resampleMono(mono, audioBuffer.sampleRate, TARGET_SAMPLE_RATE);
+  // Use OfflineAudioContext for high-quality anti-aliased resampling when available
+  const OfflineCtx =
+    typeof window !== 'undefined'
+      ? window.OfflineAudioContext ||
+        (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+          .webkitOfflineAudioContext
+      : undefined;
+
+  if (OfflineCtx && audioBuffer.sampleRate !== TARGET_SAMPLE_RATE) {
+    try {
+      const targetLen = Math.max(
+        1,
+        Math.round((len * TARGET_SAMPLE_RATE) / audioBuffer.sampleRate)
+      );
+      const offline = new OfflineCtx(1, targetLen, TARGET_SAMPLE_RATE);
+      const monoBuf = offline.createBuffer(1, len, audioBuffer.sampleRate);
+      monoBuf.copyToChannel(mono, 0);
+      const src = offline.createBufferSource();
+      src.buffer = monoBuf;
+      src.connect(offline.destination);
+      src.start(0);
+      const resampledBuf = await offline.startRendering();
+      const resampled = new Float32Array(resampledBuf.getChannelData(0));
+      return {
+        samples: resampled,
+        sampleRate: TARGET_SAMPLE_RATE,
+        durationSec: resampled.length / TARGET_SAMPLE_RATE,
+      };
+    } catch {
+      // Fall through to linear resampler
+    }
+  }
+
+  const resampled = resampleMonoLinear(mono, audioBuffer.sampleRate, TARGET_SAMPLE_RATE);
   return {
     samples: resampled,
     sampleRate: TARGET_SAMPLE_RATE,
@@ -558,30 +747,43 @@ export function findSpeechBounds(
     return { startSec: 0, endSec: totalSec };
   }
 
-  let peak = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const abs = Math.abs(samples[i]);
-    if (abs > peak) peak = abs;
+  // Use 20ms sliding-window RMS so single mic clicks don't defeat silence trimming
+  const winSize = Math.max(64, Math.floor(sampleRate * 0.02));
+  const winCount = Math.ceil(samples.length / winSize);
+  const rmsList = new Float32Array(winCount);
+  let peakRms = 0;
+
+  for (let w = 0; w < winCount; w++) {
+    const s = w * winSize;
+    const e = Math.min(samples.length, s + winSize);
+    let sq = 0;
+    for (let i = s; i < e; i++) {
+      sq += samples[i] * samples[i];
+    }
+    const rms = Math.sqrt(sq / Math.max(1, e - s));
+    rmsList[w] = rms;
+    if (rms > peakRms) peakRms = rms;
   }
 
-  const adaptiveThreshold = Math.max(0.008, Math.min(threshold, peak * 0.12));
-  let firstActive = -1;
-  let lastActive = -1;
+  const adaptiveRmsThreshold = Math.max(0.008, Math.min(threshold, peakRms * 0.14));
+  let firstWin = -1;
+  let lastWin = -1;
 
-  for (let i = 0; i < samples.length; i++) {
-    if (Math.abs(samples[i]) >= adaptiveThreshold) {
-      if (firstActive === -1) firstActive = i;
-      lastActive = i;
+  for (let w = 0; w < winCount; w++) {
+    if (rmsList[w] >= adaptiveRmsThreshold) {
+      if (firstWin === -1) firstWin = w;
+      lastWin = w;
     }
   }
 
-  if (firstActive === -1 || lastActive <= firstActive) {
+  if (firstWin === -1 || lastWin < firstWin) {
     return { startSec: 0, endSec: Math.min(MAX_CLIP_SECONDS, totalSec) };
   }
 
-  const padSamples = Math.floor(sampleRate * 0.12);
-  const startIdx = Math.max(0, firstActive - padSamples);
-  const endIdx = Math.min(samples.length, lastActive + padSamples);
+  const leadPadSamples = Math.floor(sampleRate * 0.1);
+  const tailPadSamples = Math.floor(sampleRate * 0.18);
+  const startIdx = Math.max(0, firstWin * winSize - leadPadSamples);
+  const endIdx = Math.min(samples.length, (lastWin + 1) * winSize + tailPadSamples);
 
   const startSec = startIdx / sampleRate;
   const endSec = Math.min(startSec + MAX_CLIP_SECONDS, endIdx / sampleRate);
@@ -620,56 +822,85 @@ export function encodeSamplesToWavDataUrl(
     Math.max(startIdx + Math.floor(sampleRate * 0.15), Math.min(requestedEnd, startIdx + maxSamples))
   );
 
-  const slice = samples.subarray(startIdx, endIdx);
+  const rawSlice = removeDcOffset(samples.subarray(startIdx, endIdx));
+  const slice = applySoftNoiseGateAndFades(rawSlice, sampleRate, false);
+
   let peak = 0;
+  let sumSq = 0;
   for (let i = 0; i < slice.length; i++) {
-    const abs = Math.abs(slice[i]);
+    const v = slice[i];
+    const abs = Math.abs(v);
     if (abs > peak) peak = abs;
+    sumSq += v * v;
   }
+  const rms = Math.sqrt(sumSq / Math.max(1, slice.length));
 
   let autoGain = 1;
-  if (normalizeGain && peak > 0.01 && peak < 0.72) {
-    autoGain = Math.min(3.5, 0.78 / peak);
+  if (normalizeGain && peak > 0.008) {
+    const targetRmsGain = rms > 0.004 ? 0.18 / rms : 1;
+    const peakSafeGain = 0.88 / peak;
+    autoGain = Math.min(4.2, Math.max(0.85, Math.min(targetRmsGain, peakSafeGain * 1.15)));
   }
   const totalGain = autoGain * manualGainMultiplier;
 
-  const dataByteLength = slice.length * 2;
-  const buffer = new ArrayBuffer(44 + dataByteLength);
-  const view = new DataView(buffer);
+  const writeWavDataUrl = (
+    pcmSlice: Float32Array,
+    pcmRate: number,
+    gainScale: number
+  ): { dataUrl: string; durationSec: number } => {
+    const dataByteLength = pcmSlice.length * 2;
+    const buffer = new ArrayBuffer(44 + dataByteLength);
+    const view = new DataView(buffer);
 
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataByteLength, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // PCM format
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, pcmRate, true);
+    view.setUint32(28, pcmRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataByteLength, true);
+
+    let offset = 44;
+    for (let i = 0; i < pcmSlice.length; i++) {
+      // Soft-clipping limiter above 0.85 avoids harsh crackling while keeping voice loud and clear
+      let scaled = pcmSlice[i] * gainScale;
+      if (Math.abs(scaled) > 0.85) {
+        const sign = scaled < 0 ? -1 : 1;
+        const excess = Math.abs(scaled) - 0.85;
+        scaled = sign * (0.85 + 0.14 * Math.tanh(excess / 0.25));
+      }
+      scaled = Math.max(-1, Math.min(1, scaled));
+      const int16 = scaled < 0 ? scaled * 0x8000 : scaled * 0x7fff;
+      view.setInt16(offset, int16, true);
+      offset += 2;
     }
+
+    const base64 = uint8ToBase64(new Uint8Array(buffer));
+    return {
+      dataUrl: `data:audio/wav;base64,${base64}`,
+      durationSec: pcmSlice.length / pcmRate,
+    };
   };
 
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataByteLength, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, dataByteLength, true);
-
-  let offset = 44;
-  for (let i = 0; i < slice.length; i++) {
-    const scaled = Math.max(-1, Math.min(1, slice[i] * totalGain));
-    const int16 = scaled < 0 ? scaled * 0x8000 : scaled * 0x7fff;
-    view.setInt16(offset, int16, true);
-    offset += 2;
+  const primary = writeWavDataUrl(slice, sampleRate, totalGain);
+  if (primary.dataUrl.length <= MAX_AUDIO_DATA_URL_LENGTH || sampleRate <= FALLBACK_SAMPLE_RATE) {
+    return primary;
   }
 
-  const base64 = uint8ToBase64(new Uint8Array(buffer));
-  return {
-    dataUrl: `data:audio/wav;base64,${base64}`,
-    durationSec: slice.length / sampleRate,
-  };
+  const compactSlice = resampleMonoLinear(slice, sampleRate, FALLBACK_SAMPLE_RATE);
+  return writeWavDataUrl(compactSlice, FALLBACK_SAMPLE_RATE, totalGain);
 }
 
 function blobToRawDataUrl(blob: Blob): Promise<string> {
@@ -686,9 +917,11 @@ export async function processAudioBlobToDataUrl(
 ): Promise<{ dataUrl: string; durationSec: number }> {
   try {
     const decoded = await decodeAudioToMono(blob);
-    const bounds = findSpeechBounds(decoded.samples, decoded.sampleRate);
+    const enhanced = await enhanceSpeechSamples(decoded.samples, decoded.sampleRate);
+    const bounds = findSpeechBounds(enhanced, decoded.sampleRate);
+
     const encoded = encodeSamplesToWavDataUrl(
-      decoded.samples,
+      enhanced,
       decoded.sampleRate,
       bounds.startSec,
       bounds.endSec,
@@ -698,11 +931,29 @@ export async function processAudioBlobToDataUrl(
     if (encoded.dataUrl.length <= MAX_AUDIO_DATA_URL_LENGTH) {
       return encoded;
     }
+
+    // For longer 4.5s-6.5s clips, step down smoothly to 16kHz rather than truncating words
+    const startIdx = Math.floor(bounds.startSec * decoded.sampleRate);
+    const endIdx = Math.floor(bounds.endSec * decoded.sampleRate);
+    const trimmed = enhanced.subarray(startIdx, endIdx);
+    const compact16k = resampleMonoLinear(trimmed, decoded.sampleRate, FALLBACK_SAMPLE_RATE);
+    const encodedCompact = encodeSamplesToWavDataUrl(
+      compact16k,
+      FALLBACK_SAMPLE_RATE,
+      0,
+      compact16k.length / FALLBACK_SAMPLE_RATE,
+      true,
+      1
+    );
+    if (encodedCompact.dataUrl.length <= MAX_AUDIO_DATA_URL_LENGTH) {
+      return encodedCompact;
+    }
+
     return encodeSamplesToWavDataUrl(
-      decoded.samples,
-      decoded.sampleRate,
-      bounds.startSec,
-      bounds.startSec + 5.5,
+      compact16k,
+      FALLBACK_SAMPLE_RATE,
+      0,
+      5.5,
       true,
       1
     );

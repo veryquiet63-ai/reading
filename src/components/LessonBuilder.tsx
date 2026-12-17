@@ -35,12 +35,15 @@ import {
   VocabItem,
 } from '../types/reading';
 import {
+  AudioQueueItem,
   isChimeModeEnabled,
   isVoiceModeEnabled,
+  playAudioTokenQueue,
   playRevealChime,
   playSuccessFanfare,
   playSyllableChime,
-  speakKhmerText,
+  resolveRecordedAudioUrl,
+  speakKhmerSmart,
   stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
@@ -83,6 +86,7 @@ interface LessonBuilderProps {
   pointerConfig: PointerConfig;
   onTogglePointerEnabled: () => void;
   onOpenPointerCustomizer: () => void;
+  onChangePointerSize?: (sizePx: number) => void;
 }
 
 type BuilderMode = 'sentence' | 'quick';
@@ -144,6 +148,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   pointerConfig,
   onTogglePointerEnabled,
   onOpenPointerCustomizer,
+  onChangePointerSize,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -205,7 +210,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   >(null);
 
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
-  const previewTimersRef = useRef<number[]>([]);
+  const previewRunIdRef = useRef(0);
   const previewTokenRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const cleanSubject = subject.trim() || 'ខា';
@@ -215,8 +220,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   // Load selected created lesson into the flexible sentence builder for editing
   useEffect(() => {
     if (!editingLesson) return;
-    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
-    previewTimersRef.current = [];
+    previewRunIdRef.current += 1;
     setActivePreviewToken(null);
     setIsPreviewPlaying(false);
     stopSpeaking();
@@ -274,12 +278,8 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     );
   }, [vocabMap]);
 
-  const getSyllableAudio = (text: string): string | undefined =>
-    customAudioMap[toCustomAudioId('syllable', text.trim())]?.audioDataUrl;
-
   const clearPreviewPlayback = () => {
-    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
-    previewTimersRef.current = [];
+    previewRunIdRef.current += 1;
     setActivePreviewToken(null);
     setIsPreviewPlaying(false);
     stopSpeaking();
@@ -287,8 +287,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
 
   useEffect(() => {
     return () => {
-      previewTimersRef.current.forEach((t) => window.clearTimeout(t));
-      previewTimersRef.current = [];
+      previewRunIdRef.current += 1;
       stopSpeaking();
     };
   }, []);
@@ -346,21 +345,31 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     highlight?: { rowIndex: number; tokenIndex: number } | 'title'
   ) => {
     clearPreviewPlayback();
+    const runId = ++previewRunIdRef.current;
     if (highlight) {
       setActivePreviewToken(highlight);
     }
-    const customAudio = getSyllableAudio(syl);
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playSyllableChime(stepIdx, true, voiceEnabled);
-    }
-    speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
 
-    if (highlight) {
-      const t = window.setTimeout(() => {
-        setActivePreviewToken(null);
-      }, voiceEnabled && customAudio ? 850 : 520);
-      previewTimersRef.current.push(t);
-    }
+    speakKhmerSmart({
+      text: syl,
+      kind: 'syllable',
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabMap,
+      fallbackWaitMs: 540,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playSyllableChime(stepIdx, true, voiceEnabled);
+        }
+      },
+      onDone: () => {
+        if (previewRunIdRef.current !== runId) return;
+        if (highlight) {
+          setActivePreviewToken(null);
+        }
+      },
+    });
   };
 
   const handleTapPreviewTitle = () => {
@@ -406,117 +415,145 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       });
       return;
     }
+    const runId = ++previewRunIdRef.current;
     setActivePreviewToken({ rowIndex, tokenIndex });
-    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-      playRevealChime(true, voiceEnabled);
-    }
-    speakKhmerText(vocab.word, voiceEnabled, 0.85, vocab.audioDataUrl);
 
-    const t = window.setTimeout(() => {
-      setActivePreviewToken((prev) =>
-        prev &&
-        prev !== 'title' &&
-        prev.rowIndex === rowIndex &&
-        prev.tokenIndex === tokenIndex
-          ? null
-          : prev
-      );
-    }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
-    previewTimersRef.current.push(t);
+    speakKhmerSmart({
+      text: vocab.word,
+      kind: 'word',
+      preferredVocab: vocab,
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabMap,
+      fallbackWaitMs: 650,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playRevealChime(true, voiceEnabled);
+        }
+      },
+      onDone: () => {
+        if (previewRunIdRef.current !== runId) return;
+        setActivePreviewToken((prev) =>
+          prev &&
+          prev !== 'title' &&
+          prev.rowIndex === rowIndex &&
+          prev.tokenIndex === tokenIndex
+            ? null
+            : prev
+        );
+      },
+    });
   };
 
-  const schedulePreviewRow = (
+  const buildPreviewRowQueueItems = (
     rowIndex: number,
-    row: ReadingRow,
-    startOffsetMs: number,
-    isFinalRow: boolean
-  ): number => {
-    const stepMs = 560;
+    row: ReadingRow
+  ): AudioQueueItem[] => {
     const tokens = parseRowTokens(row);
-    let elapsed = 0;
-
-    tokens.forEach((tok, idx) => {
-      const triggerAt = startOffsetMs + elapsed;
+    return tokens.map((tok, idx): AudioQueueItem => {
       if (tok.type === 'syllable') {
-        const customAudio = getSyllableAudio(tok.text);
-        const t = window.setTimeout(() => {
-          setActivePreviewToken({ rowIndex, tokenIndex: idx });
-          if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-            playSyllableChime(idx, true, voiceEnabled);
-          }
-          speakKhmerText(tok.text, voiceEnabled, 0.88, customAudio, 'syllable');
-        }, triggerAt);
-        previewTimersRef.current.push(t);
-        elapsed += stepMs;
-      } else {
-        const vocab = vocabMap[tok.pictureId];
-        const waitMs =
-          voiceEnabled && vocab?.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
-        const tPic = window.setTimeout(() => {
-          setActivePreviewToken({ rowIndex, tokenIndex: idx });
-          if (vocab) {
-            if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-              playRevealChime(true, voiceEnabled);
+        return {
+          text: tok.text,
+          kind: 'syllable',
+          rate: 0.88,
+          fallbackWaitMs: 560,
+          onActivate: () => {
+            setActivePreviewToken({ rowIndex, tokenIndex: idx });
+          },
+          onChime: (hasRecorded) => {
+            if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+              playSyllableChime(idx, true, voiceEnabled);
             }
-            speakKhmerText(vocab.word, voiceEnabled, 0.88, vocab.audioDataUrl);
-          }
-        }, triggerAt);
-        previewTimersRef.current.push(tPic);
-        elapsed += waitMs;
+          },
+        };
       }
+      const vocab = vocabMap[tok.pictureId];
+      return {
+        text: vocab?.word || '',
+        kind: 'word',
+        preferredVocab: vocab,
+        rate: 0.88,
+        fallbackWaitMs: 650,
+        onActivate: () => {
+          setActivePreviewToken({ rowIndex, tokenIndex: idx });
+        },
+        onChime: (hasRecorded) => {
+          if (vocab && chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playRevealChime(true, voiceEnabled);
+          }
+        },
+      };
     });
-
-    if (isFinalRow) {
-      const tEnd = window.setTimeout(() => {
-        setActivePreviewToken(null);
-        setIsPreviewPlaying(false);
-        playSuccessFanfare(chimeEnabled);
-      }, startOffsetMs + elapsed + 220);
-      previewTimersRef.current.push(tEnd);
-    }
-
-    return elapsed + 320;
   };
 
   const handlePlayPreviewRow = (rowIndex: number, row: ReadingRow) => {
     clearPreviewPlayback();
+    const items = buildPreviewRowQueueItems(rowIndex, row);
+    if (items.length === 0) return;
+
+    const runId = ++previewRunIdRef.current;
     setIsPreviewPlaying(true);
-    schedulePreviewRow(rowIndex, row, 0, true);
+
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabMap,
+      defaultRate: 0.88,
+      defaultFallbackWaitMs: 560,
+      gapMs: 110,
+      onDone: () => {
+        if (previewRunIdRef.current !== runId) return;
+        setActivePreviewToken(null);
+        setIsPreviewPlaying(false);
+        playSuccessFanfare(chimeEnabled);
+      },
+    });
   };
 
   const handlePlayAllPreview = () => {
     if (!cleanTitle && previewRows.length === 0) return;
     clearPreviewPlayback();
+    const runId = ++previewRunIdRef.current;
     setIsPreviewPlaying(true);
 
-    const stepMs = 560;
-    const titleAudio = getSyllableAudio(cleanTitle);
-    const titleWaitMs =
-      voiceEnabled && titleAudio ? Math.max(stepMs, 1150) : Math.max(stepMs, 820);
+    const items: AudioQueueItem[] = [
+      ...(cleanTitle
+        ? [
+            {
+              text: cleanTitle,
+              kind: 'syllable' as const,
+              rate: 0.88,
+              fallbackWaitMs: 820,
+              onActivate: () => {
+                setActivePreviewToken('title');
+              },
+              onChime: (hasRecorded: boolean) => {
+                if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                  playSyllableChime(0, true, voiceEnabled);
+                }
+              },
+            },
+          ]
+        : []),
+      ...previewRows.flatMap((row, idx) => buildPreviewRowQueueItems(idx, row)),
+    ];
 
-    // Always start reading from the lesson title
-    const tTitle = window.setTimeout(() => {
-      setActivePreviewToken('title');
-      if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
-        playSyllableChime(0, true, voiceEnabled);
-      }
-      speakKhmerText(cleanTitle, voiceEnabled, 0.88, titleAudio, 'syllable');
-    }, 40);
-    previewTimersRef.current.push(tTitle);
-
-    let offset = 40 + titleWaitMs + 220;
-    if (previewRows.length === 0) {
-      const tEnd = window.setTimeout(() => {
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabMap,
+      defaultRate: 0.88,
+      defaultFallbackWaitMs: 560,
+      gapMs: 140,
+      onDone: () => {
+        if (previewRunIdRef.current !== runId) return;
         setActivePreviewToken(null);
         setIsPreviewPlaying(false);
-      }, offset);
-      previewTimersRef.current.push(tEnd);
-      return;
-    }
-
-    previewRows.forEach((row, idx) => {
-      const isLast = idx === previewRows.length - 1;
-      offset += schedulePreviewRow(idx, row, offset, isLast);
+        if (previewRows.length > 0) {
+          playSuccessFanfare(chimeEnabled);
+        }
+      },
     });
   };
 
@@ -575,10 +612,20 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     if (added) {
       setSelectedTokenRef({ rowIdx, tokIdx: newTokIdx });
     }
-    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-      playRevealChime(true, voiceEnabled);
-    }
-    speakKhmerText(vocab.word, voiceEnabled, 0.88, vocab.audioDataUrl);
+    speakKhmerSmart({
+      text: vocab.word,
+      kind: 'word',
+      preferredVocab: vocab,
+      voiceEnabled,
+      rate: 0.88,
+      customAudioMap,
+      vocabItems: vocabMap,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playRevealChime(true, voiceEnabled);
+        }
+      },
+    });
   };
 
   const moveTokenWithinRow = (rowIdx: number, tokIdx: number, direction: -1 | 1) => {
@@ -711,10 +758,20 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     const willAdd = !selectedPictures.includes(id);
     if (willAdd && vocabMap[id]) {
       const vocab = vocabMap[id];
-      if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-        playRevealChime(true, voiceEnabled);
-      }
-      speakKhmerText(vocab.word, voiceEnabled, 0.88, vocab.audioDataUrl);
+      speakKhmerSmart({
+        text: vocab.word,
+        kind: 'word',
+        preferredVocab: vocab,
+        voiceEnabled,
+        rate: 0.88,
+        customAudioMap,
+        vocabItems: vocabMap,
+        onChime: (hasRecorded) => {
+          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playRevealChime(true, voiceEnabled);
+          }
+        },
+      });
     }
     setSelectedPictures((prev) => {
       if (prev.includes(id)) {
@@ -1237,15 +1294,20 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                                   if (tok.type === 'syllable' && tok.text) {
                                     previewSingleSyllable(tok.text, tokIdx);
                                   } else if (vocab) {
-                                    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-                                      playRevealChime(true, voiceEnabled);
-                                    }
-                                    speakKhmerText(
-                                      vocab.word,
+                                    speakKhmerSmart({
+                                      text: vocab.word,
+                                      kind: 'word',
+                                      preferredVocab: vocab,
                                       voiceEnabled,
-                                      0.85,
-                                      vocab.audioDataUrl
-                                    );
+                                      rate: 0.85,
+                                      customAudioMap,
+                                      vocabItems: vocabMap,
+                                      onChime: (hasRecorded) => {
+                                        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                                          playRevealChime(true, voiceEnabled);
+                                        }
+                                      },
+                                    });
                                   }
                                 }}
                                 className={`min-h-[48px] px-2.5 py-1.5 rounded-xl border-2 inline-flex items-center gap-1.5 transition-all cursor-grab active:cursor-grabbing ${
@@ -2009,6 +2071,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             pointerConfig={pointerConfig}
             onToggleEnabled={onTogglePointerEnabled}
             onOpenCustomizer={onOpenPointerCustomizer}
+            onChangeSizePx={onChangePointerSize}
           />
 
           {editAudioMode && (
@@ -2041,7 +2104,14 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                         activePreviewToken?.tokenIndex === tokIdx;
 
                       if (tok.type === 'syllable') {
-                        const hasCustomSyl = Boolean(getSyllableAudio(tok.text));
+                        const hasCustomSyl = Boolean(
+                          resolveRecordedAudioUrl({
+                            text: tok.text,
+                            kind: 'syllable',
+                            customAudioMap,
+                            vocabItems: vocabMap,
+                          })
+                        );
                         return (
                           <button
                             key={tok.id}

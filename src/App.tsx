@@ -45,7 +45,11 @@ import {
   stopBackgroundMusic,
   toCustomAudioId,
 } from './utils/audio';
-import { loadPointerConfig, savePointerConfig } from './utils/pointerConfig';
+import {
+  clampPointerSizePx,
+  loadPointerConfig,
+  savePointerConfig,
+} from './utils/pointerConfig';
 import { encodePicToken, isEncodedPicToken } from './utils/rowTokens';
 import {
   auth,
@@ -509,6 +513,15 @@ export default function App() {
 
   const handleTogglePointerEnabled = () => {
     setPointerConfig((prev) => ({ ...prev, enabled: !prev.enabled }));
+  };
+
+  const handleChangePointerSize = (nextPx: number) => {
+    const clamped = clampPointerSizePx(nextPx);
+    setPointerConfig((prev) => ({
+      ...prev,
+      sizePx: clamped,
+      size: clamped <= 32 ? 'sm' : clamped <= 50 ? 'md' : 'lg',
+    }));
   };
 
   const handleGoogleSignIn = async (useRedirect = false) => {
@@ -1122,6 +1135,7 @@ export default function App() {
             pointerConfig={pointerConfig}
             onTogglePointerEnabled={handleTogglePointerEnabled}
             onOpenPointerCustomizer={() => setPointerModalOpen(true)}
+            onChangePointerSize={handleChangePointerSize}
           />
         )}
 
@@ -1131,11 +1145,13 @@ export default function App() {
             onChangeAudioMode={setAudioMode}
             bgMusicEnabled={bgMusicEnabled}
             onToggleBgMusic={handleToggleBgMusic}
+            vocabList={vocabList}
             customAudioMap={customAudioMap}
             onOpenAudioInspector={openAudioInspector}
             pointerConfig={pointerConfig}
             onTogglePointerEnabled={handleTogglePointerEnabled}
             onOpenPointerCustomizer={() => setPointerModalOpen(true)}
+            onChangePointerSize={handleChangePointerSize}
           />
         )}
 
@@ -1155,6 +1171,7 @@ export default function App() {
             pointerConfig={pointerConfig}
             onTogglePointerEnabled={handleTogglePointerEnabled}
             onOpenPointerCustomizer={() => setPointerModalOpen(true)}
+            onChangePointerSize={handleChangePointerSize}
           />
         )}
 
@@ -1181,6 +1198,7 @@ export default function App() {
             pointerConfig={pointerConfig}
             onTogglePointerEnabled={handleTogglePointerEnabled}
             onOpenPointerCustomizer={() => setPointerModalOpen(true)}
+            onChangePointerSize={handleChangePointerSize}
           />
         )}
       </main>

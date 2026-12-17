@@ -130,6 +130,7 @@ export interface PointerConfig {
   skinColor: string;
   accentColor: string;
   size: 'sm' | 'md' | 'lg';
+  sizePx?: number;
   rotationDeg: number;
   flipX: boolean;
   showTapHalo: boolean;

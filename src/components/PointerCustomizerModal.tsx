@@ -5,6 +5,8 @@ import {
   Eraser,
   FlipHorizontal2,
   ImagePlus,
+  Minus,
+  Plus,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -14,11 +16,16 @@ import {
 import { PointerConfig } from '../types/reading';
 import {
   buildPointerAiPrompt,
+  clampPointerSizePx,
   DEFAULT_POINTER_CONFIG,
+  getPointerBasePx,
+  MAX_POINTER_SIZE_PX,
+  MIN_POINTER_SIZE_PX,
   POINTER_ACCENT_SWATCHES,
   POINTER_BODY_SWATCHES,
   POINTER_PROMPT_PRESETS,
   POINTER_SHAPE_OPTIONS,
+  POINTER_SIZE_PRESETS,
   PointerPromptStyle,
   processImportedPointerFile,
   removeWhiteBackgroundFromDataUrl,
@@ -198,11 +205,11 @@ export const PointerCustomizerModal: React.FC<PointerCustomizerModalProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-col items-center justify-center bg-white border border-stone-200 rounded-2xl py-5 px-4">
+            <div className="flex flex-col items-center justify-center bg-white border border-stone-200 rounded-2xl py-6 px-4 min-h-[148px] overflow-visible">
               <span className="text-[11px] font-semibold text-stone-400 mb-2">
-                ទិដ្ឋភាពសាកល្បង
+                ទិដ្ឋភាពសាកល្បង ({getPointerBasePx(config)}px)
               </span>
-              <div className="relative w-24 h-20 rounded-2xl border-2 border-amber-400 bg-amber-50/70 flex items-center justify-center font-khmer-textbook text-4xl font-bold text-stone-950">
+              <div className="relative w-28 h-24 rounded-2xl border-2 border-amber-400 bg-amber-50/70 flex items-center justify-center font-khmer-textbook text-4xl font-bold text-stone-950">
                 កា
                 {config.enabled ? (
                   <PointerMarker
@@ -508,33 +515,86 @@ export const PointerCustomizerModal: React.FC<PointerCustomizerModalProps> = ({
               ៣. កែសម្រួលរូបរាង ពណ៌ និងទំហំ
             </h3>
 
-            {/* Size + Flip + Halo */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-stone-600 block">
-                  ទំហំចង្អុលដៃ
-                </span>
-                <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-xl">
-                  {(
-                    [
-                      { id: 'sm', label: 'តូច' },
-                      { id: 'md', label: 'មធ្យម' },
-                      { id: 'lg', label: 'ធំ' },
-                    ] as const
-                  ).map((sz) => (
-                    <button
-                      key={sz.id}
-                      type="button"
-                      onClick={() => update({ size: sz.id })}
-                      className={`min-h-[36px] py-1 rounded-lg text-xs font-semibold transition-colors ${
-                        config.size === sz.id
-                          ? 'bg-white text-stone-900 shadow-xs'
-                          : 'text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      {sz.label}
-                    </button>
-                  ))}
+            {/* Free Zoom Size Controls + Flip + Halo */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+              <div className="space-y-2.5 bg-stone-50/80 border border-stone-200 rounded-2xl p-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-stone-700">
+                    ទំហំពង្រីកចង្អុលតាមចិត្ត
+                  </span>
+                  <span className="font-bold text-pink-700 tabular-nums">
+                    {getPointerBasePx(config)}px
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={getPointerBasePx(config) <= MIN_POINTER_SIZE_PX}
+                    onClick={() =>
+                      update({
+                        sizePx: clampPointerSizePx(getPointerBasePx(config) - 4),
+                      })
+                    }
+                    aria-label="បង្រួមចង្អុលដៃ"
+                    className="min-w-[36px] min-h-[36px] rounded-xl border border-stone-200 bg-white text-stone-700 hover:border-pink-400 disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+
+                  <input
+                    type="range"
+                    min={MIN_POINTER_SIZE_PX}
+                    max={MAX_POINTER_SIZE_PX}
+                    step={2}
+                    value={getPointerBasePx(config)}
+                    onChange={(e) => {
+                      const nextPx = clampPointerSizePx(Number(e.target.value));
+                      update({
+                        sizePx: nextPx,
+                        size: nextPx <= 32 ? 'sm' : nextPx <= 50 ? 'md' : 'lg',
+                      });
+                    }}
+                    className="flex-1 accent-pink-600"
+                    aria-label="រំកិលពង្រីកទំហំចង្អុលដៃ"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={getPointerBasePx(config) >= MAX_POINTER_SIZE_PX}
+                    onClick={() =>
+                      update({
+                        sizePx: clampPointerSizePx(getPointerBasePx(config) + 4),
+                      })
+                    }
+                    aria-label="ពង្រីកចង្អុលដៃ"
+                    className="min-w-[36px] min-h-[36px] rounded-xl border border-stone-200 bg-white text-stone-700 hover:border-pink-400 disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 p-1 bg-stone-200/70 rounded-xl">
+                  {[
+                    ...POINTER_SIZE_PRESETS,
+                    { id: 'lg' as const, label: 'ធំខ្លាំង', px: 88 },
+                  ].map((sz) => {
+                    const active = getPointerBasePx(config) === sz.px;
+                    return (
+                      <button
+                        key={sz.px}
+                        type="button"
+                        onClick={() => update({ size: sz.id, sizePx: sz.px })}
+                        className={`min-h-[34px] py-1 px-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

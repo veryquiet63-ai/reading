@@ -21,15 +21,16 @@ import {
   VocabItem,
 } from '../types/reading';
 import {
+  AudioQueueItem,
   isChimeModeEnabled,
   isVoiceModeEnabled,
+  playAudioTokenQueue,
   playGentleTryAgain,
   playRevealChime,
   playSuccessFanfare,
   playSyllableChime,
-  speakKhmerText,
+  speakKhmerSmart,
   stopSpeaking,
-  toCustomAudioId,
 } from '../utils/audio';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
@@ -52,6 +53,7 @@ interface QuizGameProps {
   pointerConfig: PointerConfig;
   onTogglePointerEnabled: () => void;
   onOpenPointerCustomizer: () => void;
+  onChangePointerSize?: (sizePx: number) => void;
 }
 
 type QuizType = 'find-picture' | 'find-word' | 'mixed';
@@ -169,6 +171,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   pointerConfig,
   onTogglePointerEnabled,
   onOpenPointerCustomizer,
+  onChangePointerSize,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -224,6 +227,56 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     setPointerKey(null);
   };
 
+  const playFullPhraseAudio = (
+    syllables: string[],
+    vocab: VocabItem,
+    highlightPrompt: boolean,
+    withChime: boolean
+  ) => {
+    const items: AudioQueueItem[] = [
+      ...syllables.map((syl, idx): AudioQueueItem => ({
+        text: syl,
+        kind: 'syllable',
+        rate: 0.85,
+        fallbackWaitMs: 520,
+        onActivate: highlightPrompt
+          ? () => setPointerKey(`prompt-syl-${idx}`)
+          : undefined,
+        onChime: withChime
+          ? (hasRecorded) => {
+              if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                playSyllableChime(idx, true, voiceEnabled);
+              }
+            }
+          : undefined,
+      })),
+      {
+        text: vocab.word,
+        kind: 'word',
+        preferredVocab: vocab,
+        rate: 0.85,
+        fallbackWaitMs: 650,
+        onActivate: highlightPrompt ? () => setPointerKey('prompt-word') : undefined,
+        onChime: withChime
+          ? (hasRecorded) => {
+              if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                playRevealChime(true, voiceEnabled);
+              }
+            }
+          : undefined,
+      },
+    ];
+
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabList,
+      defaultRate: 0.85,
+      defaultFallbackWaitMs: 540,
+      gapMs: 110,
+    });
+  };
+
   const handlePickOption = (optionId: PictureId) => {
     if (isCorrect || !currentQ) return;
 
@@ -236,19 +289,13 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       }
       onEarnStar();
       playSuccessFanfare(chimeEnabled);
-      const phrase =
-        currentQ.syllables.length > 0
-          ? `${currentQ.syllables.join(' ')} ${targetVocab.word}`
-          : targetVocab.word;
       if (speechTimerRef.current !== null) {
         window.clearTimeout(speechTimerRef.current);
       }
-      speechTimerRef.current = window.setTimeout(
-        () => {
-          speakKhmerText(phrase, voiceEnabled, 0.85, targetVocab.audioDataUrl);
-        },
-        targetVocab.audioDataUrl ? 340 : 0
-      );
+      const startDelayMs = chimeEnabled ? 300 : 0;
+      speechTimerRef.current = window.setTimeout(() => {
+        playFullPhraseAudio(currentQ.syllables, targetVocab, false, false);
+      }, startDelayMs);
     } else {
       if (!wrongAttempts.includes(optionId)) {
         setWrongAttempts((prev) => [...prev, optionId]);
@@ -410,13 +457,20 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               pointerConfig={pointerConfig}
               onToggleEnabled={onTogglePointerEnabled}
               onOpenCustomizer={onOpenPointerCustomizer}
+              onChangeSizePx={onChangePointerSize}
             />
             <button
               type="button"
               onClick={() =>
                 onOpenAudioInspector(
                   targetVocab
-                    ? { scope: 'word', focusKey: `word:${targetVocab.id}` }
+                    ? {
+                        scope: 'word',
+                        focusKey: `word:${targetVocab.id}`,
+                        seedSyllables: currentQ
+                          ? [targetVocab.word, ...currentQ.syllables]
+                          : [targetVocab.word],
+                      }
                     : 'all'
                 )
               }
@@ -468,13 +522,25 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => {
-                      setPointerKey(`prompt-syl-${idx}`);
-                      const customAudio =
-                        customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
-                      if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-                        playSyllableChime(idx, true, voiceEnabled);
+                      if (speechTimerRef.current !== null) {
+                        window.clearTimeout(speechTimerRef.current);
+                        speechTimerRef.current = null;
                       }
-                      speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
+                      setPointerKey(`prompt-syl-${idx}`);
+                      speakKhmerSmart({
+                        text: syl,
+                        kind: 'syllable',
+                        voiceEnabled,
+                        rate: 0.85,
+                        customAudioMap,
+                        vocabItems: vocabList,
+                        fallbackWaitMs: 520,
+                        onChime: (hasRecorded) => {
+                          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                            playSyllableChime(idx, true, voiceEnabled);
+                          }
+                        },
+                      });
                     }}
                     className="relative font-khmer-textbook text-3xl sm:text-5xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 rounded-xl"
                   >
@@ -491,16 +557,26 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPointerKey('prompt-word');
-                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
-                      playSyllableChime(3, true, voiceEnabled);
+                    if (speechTimerRef.current !== null) {
+                      window.clearTimeout(speechTimerRef.current);
+                      speechTimerRef.current = null;
                     }
-                    speakKhmerText(
-                      targetVocab.word,
+                    setPointerKey('prompt-word');
+                    speakKhmerSmart({
+                      text: targetVocab.word,
+                      kind: 'word',
+                      preferredVocab: targetVocab,
                       voiceEnabled,
-                      0.85,
-                      targetVocab.audioDataUrl
-                    );
+                      rate: 0.85,
+                      customAudioMap,
+                      vocabItems: vocabList,
+                      fallbackWaitMs: 650,
+                      onChime: (hasRecorded) => {
+                        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                          playSyllableChime(3, true, voiceEnabled);
+                        }
+                      },
+                    });
                   }}
                   className="relative font-khmer-textbook text-3xl sm:text-5xl font-bold text-pink-600 px-4 py-1.5 rounded-xl bg-pink-50 border border-pink-200 hover:bg-pink-100 transition-colors"
                 >
@@ -515,16 +591,11 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPointerKey('prompt-word');
-                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
-                      playRevealChime(true, voiceEnabled);
+                    if (speechTimerRef.current !== null) {
+                      window.clearTimeout(speechTimerRef.current);
+                      speechTimerRef.current = null;
                     }
-                    speakKhmerText(
-                      fullPhrase,
-                      voiceEnabled,
-                      0.85,
-                      targetVocab.audioDataUrl
-                    );
+                    playFullPhraseAudio(currentQ.syllables, targetVocab, true, true);
                   }}
                   className="min-w-[40px] min-h-[40px] p-2.5 rounded-xl bg-white border border-stone-200 text-stone-600 hover:text-stone-900 inline-flex items-center justify-center"
                   aria-label="ស្ដាប់ពាក្យ"
@@ -541,13 +612,25 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                         key={idx}
                         type="button"
                         onClick={() => {
-                          setPointerKey(`prompt-syl-${idx}`);
-                          const customAudio =
-                            customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
-                          if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-                            playSyllableChime(idx, true, voiceEnabled);
+                          if (speechTimerRef.current !== null) {
+                            window.clearTimeout(speechTimerRef.current);
+                            speechTimerRef.current = null;
                           }
-                          speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
+                          setPointerKey(`prompt-syl-${idx}`);
+                          speakKhmerSmart({
+                            text: syl,
+                            kind: 'syllable',
+                            voiceEnabled,
+                            rate: 0.85,
+                            customAudioMap,
+                            vocabItems: vocabList,
+                            fallbackWaitMs: 520,
+                            onChime: (hasRecorded) => {
+                              if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                                playSyllableChime(idx, true, voiceEnabled);
+                              }
+                            },
+                          });
                         }}
                         className="relative font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 py-1 rounded-lg"
                       >
@@ -566,16 +649,26 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPointerKey('prompt-pic');
-                    if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
-                      playRevealChime(true, voiceEnabled);
+                    if (speechTimerRef.current !== null) {
+                      window.clearTimeout(speechTimerRef.current);
+                      speechTimerRef.current = null;
                     }
-                    speakKhmerText(
-                      targetVocab.word,
+                    setPointerKey('prompt-pic');
+                    speakKhmerSmart({
+                      text: targetVocab.word,
+                      kind: 'word',
+                      preferredVocab: targetVocab,
                       voiceEnabled,
-                      0.85,
-                      targetVocab.audioDataUrl
-                    );
+                      rate: 0.85,
+                      customAudioMap,
+                      vocabItems: vocabList,
+                      fallbackWaitMs: 650,
+                      onChime: (hasRecorded) => {
+                        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                          playRevealChime(true, voiceEnabled);
+                        }
+                      },
+                    });
                   }}
                   className="relative p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs hover:border-pink-400 active:scale-95 transition-all"
                   aria-label="ស្ដាប់សំឡេងរូបភាព"

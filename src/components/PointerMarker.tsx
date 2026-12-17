@@ -1,5 +1,6 @@
 import React from 'react';
 import { PointerConfig, PointerShapeId } from '../types/reading';
+import { getPointerBasePx } from '../utils/pointerConfig';
 
 interface PointerMarkerProps {
   config: PointerConfig;
@@ -7,12 +8,6 @@ interface PointerMarkerProps {
   scaleMultiplier?: number;
   forceShow?: boolean;
 }
-
-const SIZE_PX: Record<PointerConfig['size'], number> = {
-  sm: 26,
-  md: 34,
-  lg: 42,
-};
 
 export const PointerGlyph: React.FC<{
   shapeId: PointerShapeId;
@@ -255,7 +250,8 @@ export const PointerMarker: React.FC<PointerMarkerProps> = ({
 }) => {
   if (!config.enabled && !forceShow) return null;
 
-  const pixelSize = Math.round(SIZE_PX[config.size] * scaleMultiplier);
+  const basePx = getPointerBasePx(config);
+  const pixelSize = Math.max(16, Math.round(basePx * scaleMultiplier));
   const transformStyle = `rotate(${config.rotationDeg}deg)${
     config.flipX ? ' scaleX(-1)' : ''
   }`;

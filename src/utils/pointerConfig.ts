@@ -2,12 +2,40 @@ import { PointerConfig, PointerShapeId } from '../types/reading';
 
 const POINTER_STORAGE_KEY = 'aan_sabay_pointer_config_v1';
 
+export const MIN_POINTER_SIZE_PX = 20;
+export const MAX_POINTER_SIZE_PX = 120;
+
+export const POINTER_SIZE_PRESETS: { id: 'sm' | 'md' | 'lg'; label: string; px: number }[] = [
+  { id: 'sm', label: 'តូច', px: 28 },
+  { id: 'md', label: 'មធ្យម', px: 40 },
+  { id: 'lg', label: 'ធំ', px: 60 },
+];
+
+export const LEGACY_POINTER_SIZE_PX: Record<PointerConfig['size'], number> = {
+  sm: 28,
+  md: 40,
+  lg: 60,
+};
+
+export function clampPointerSizePx(px: number): number {
+  if (!Number.isFinite(px)) return 40;
+  return Math.max(MIN_POINTER_SIZE_PX, Math.min(MAX_POINTER_SIZE_PX, Math.round(px)));
+}
+
+export function getPointerBasePx(config: Pick<PointerConfig, 'size' | 'sizePx'>): number {
+  if (typeof config.sizePx === 'number' && Number.isFinite(config.sizePx)) {
+    return clampPointerSizePx(config.sizePx);
+  }
+  return LEGACY_POINTER_SIZE_PX[config.size] ?? 40;
+}
+
 export const DEFAULT_POINTER_CONFIG: PointerConfig = {
   enabled: true,
   shapeId: 'hand_classic',
   skinColor: '#FFE2C4',
   accentColor: '#E11D74',
   size: 'md',
+  sizePx: 40,
   rotationDeg: -12,
   flipX: false,
   showTapHalo: true,
@@ -93,6 +121,14 @@ export function loadPointerConfig(): PointerConfig {
         parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
           ? parsed.size
           : DEFAULT_POINTER_CONFIG.size,
+      sizePx:
+        typeof parsed.sizePx === 'number' && Number.isFinite(parsed.sizePx)
+          ? clampPointerSizePx(parsed.sizePx)
+          : LEGACY_POINTER_SIZE_PX[
+              parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
+                ? parsed.size
+                : DEFAULT_POINTER_CONFIG.size
+            ],
       rotationDeg:
         typeof parsed.rotationDeg === 'number' && Number.isFinite(parsed.rotationDeg)
           ? Math.max(-45, Math.min(45, Math.round(parsed.rotationDeg)))
@@ -144,7 +180,7 @@ function clearNearWhitePixels(ctx: CanvasRenderingContext2D, w: number, h: numbe
 
 function renderImageToDataUrl(
   src: string,
-  maxDim = 160,
+  maxDim = 256,
   removeWhiteBg = false
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -182,14 +218,14 @@ export function processImportedPointerFile(
     reader.onerror = () => reject(new Error('មិនអាចបើកឯកសាររូបភាពបានទេ។'));
     reader.onload = () => {
       const src = String(reader.result || '');
-      renderImageToDataUrl(src, 160, removeWhiteBg).then(resolve).catch(reject);
+      renderImageToDataUrl(src, 256, removeWhiteBg).then(resolve).catch(reject);
     };
     reader.readAsDataURL(file);
   });
 }
 
 export function removeWhiteBackgroundFromDataUrl(dataUrl: string): Promise<string> {
-  return renderImageToDataUrl(dataUrl, 160, true);
+  return renderImageToDataUrl(dataUrl, 256, true);
 }
 
 export type PointerPromptStyle = 'cartoon_2d' | 'clay_3d' | 'storybook';

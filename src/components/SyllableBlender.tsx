@@ -19,15 +19,18 @@ import {
   ConsonantSeries,
   CustomAudioItem,
   PointerConfig,
+  VocabItem,
 } from '../types/reading';
 import {
+  AudioQueueItem,
   getVowelSpokenText,
   isChimeModeEnabled,
   isVoiceModeEnabled,
+  playAudioTokenQueue,
   playConsonantChime,
   playRevealChime,
   playVowelChime,
-  speakKhmerText,
+  speakKhmerSmart,
   stopSpeaking,
   toCustomAudioId,
   toVowelAudioStorageKey,
@@ -41,11 +44,13 @@ interface SyllableBlenderProps {
   onChangeAudioMode: (mode: AudioMode) => void;
   bgMusicEnabled: boolean;
   onToggleBgMusic: () => void;
+  vocabList?: VocabItem[];
   customAudioMap: Record<string, CustomAudioItem>;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
   pointerConfig: PointerConfig;
   onTogglePointerEnabled: () => void;
   onOpenPointerCustomizer: () => void;
+  onChangePointerSize?: (sizePx: number) => void;
 }
 
 type SeriesFilter = 'all' | '1' | '2';
@@ -89,11 +94,13 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   onChangeAudioMode,
   bgMusicEnabled,
   onToggleBgMusic,
+  vocabList = [],
   customAudioMap,
   onOpenAudioInspector,
   pointerConfig,
   onTogglePointerEnabled,
   onOpenPointerCustomizer,
+  onChangePointerSize,
 }) => {
   const [selectedConsonant, setSelectedConsonant] = useState('ក');
   const [selectedVowel, setSelectedVowel] = useState('ា');
@@ -111,7 +118,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   const [editAudioMode, setEditAudioMode] = useState(false);
 
   const pulseTimerRef = useRef<number | null>(null);
-  const seqTimersRef = useRef<number[]>([]);
+  const seqRunIdRef = useRef(0);
   const nextPickerInsertSlotRef = useRef<number>(0);
   const lastConsonantTapRef = useRef<{
     char: string;
@@ -140,8 +147,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
       window.clearTimeout(pulseTimerRef.current);
       pulseTimerRef.current = null;
     }
-    seqTimersRef.current.forEach((t) => window.clearTimeout(t));
-    seqTimersRef.current = [];
+    seqRunIdRef.current += 1;
   };
 
   useEffect(() => {
@@ -181,11 +187,6 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   const selectedVowelInfo = ALL_VOWELS.find((v) => v.char === selectedVowel);
   const activeVowelSpoken = getVowelSpokenText(selectedVowel, vowelSeries);
 
-  const getCustomAudio = (
-    kind: 'syllable' | 'consonant' | 'vowel',
-    text: string
-  ): string | undefined => customAudioMap[toCustomAudioId(kind, text)]?.audioDataUrl;
-
   const handleAssignTableSlot = (consonant: string) => {
     setTableConsonantChars((prev) => {
       const next = [...prev];
@@ -201,12 +202,20 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
       return next;
     });
     setActiveTableSlot((prev) => (prev + 1) % 4);
-    const customAudio = getCustomAudio('consonant', consonant);
     const idx = Math.max(0, ALL_CONSONANTS.findIndex((c) => c.char === consonant));
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playConsonantChime(idx, true, voiceEnabled);
-    }
-    speakKhmerText(consonant, voiceEnabled, 0.85, customAudio, 'consonant');
+    speakKhmerSmart({
+      text: consonant,
+      kind: 'consonant',
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabList,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playConsonantChime(idx, true, voiceEnabled);
+        }
+      },
+    });
   };
 
   const handleStepTableFour = (direction: -1 | 1) => {
@@ -276,8 +285,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
 
   const playConsonant = (consonant: string, pulseKey: string, cancelSequence = true) => {
     if (cancelSequence) {
-      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
-      seqTimersRef.current = [];
+      seqRunIdRef.current += 1;
       const source: 'table' | 'grid' | 'eq' | 'picker' = pulseKey.startsWith('table-')
         ? 'table'
         : pulseKey.startsWith('grid-')
@@ -315,70 +323,20 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     }
 
     const idx = Math.max(0, ALL_CONSONANTS.findIndex((c) => c.char === consonant));
-    const customAudio = getCustomAudio('consonant', consonant);
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playConsonantChime(idx, true, voiceEnabled);
-    }
-    speakKhmerText(consonant, voiceEnabled, 0.85, customAudio, 'consonant');
-  };
-
-  const playVowel = (
-    vowel: string,
-    pulseKey: string,
-    cancelSequence = true,
-    seriesOverride?: ConsonantSeries
-  ) => {
-    let pendingConsonant: {
-      char: string;
-      source: 'table' | 'grid' | 'eq' | 'picker';
-    } | null = null;
-
-    if (cancelSequence) {
-      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
-      seqTimersRef.current = [];
-      pendingConsonant = !editAudioMode ? lastConsonantTapRef.current : null;
-      lastConsonantTapRef.current = null;
-    }
-
-    const effectiveSeries = seriesOverride ?? vowelSeries;
-    setSelectedVowel(vowel);
-    setPointerTarget(pulseKey);
-    triggerPulse(pulseKey);
-
-    if (editAudioMode && cancelSequence) {
-      openInspectorForVowel(vowel, effectiveSeries);
-      return;
-    }
-
-    const idx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vowel));
-    const storageKey = toVowelAudioStorageKey(vowel, effectiveSeries);
-    const customAudio = getCustomAudio('vowel', storageKey);
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playVowelChime(idx, true, voiceEnabled);
-    }
-    speakKhmerText(vowel, voiceEnabled, 0.85, customAudio, 'vowel', effectiveSeries);
-
-    // When user taps a consonant (e.g. ក) and then taps a vowel (e.g. ា), auto-jump to blended syllable (កា)
-    if (pendingConsonant) {
-      const targetChar = pendingConsonant.char;
-      const targetSyl = `${targetChar}${vowel}`;
-      let jumpKey = 'eq-result';
-      if (
-        (pendingConsonant.source === 'table' || pulseKey.startsWith('table-')) &&
-        chartScope === 'core' &&
-        tableConsonantChars.includes(targetChar)
-      ) {
-        jumpKey = `table-s-${targetSyl}`;
-      } else if (pendingConsonant.source === 'grid' || chartScope === 'all') {
-        jumpKey = `grid-s-${targetSyl}`;
-      }
-
-      const waitMs = voiceEnabled && customAudio ? 920 : 720;
-      const tJump = window.setTimeout(() => {
-        playSyllable(targetChar, vowel, jumpKey, false);
-      }, waitMs);
-      seqTimersRef.current.push(tJump);
-    }
+    speakKhmerSmart({
+      text: consonant,
+      kind: 'consonant',
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabList,
+      fallbackWaitMs: 560,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playConsonantChime(idx, true, voiceEnabled);
+        }
+      },
+    });
   };
 
   const playSyllable = (
@@ -388,8 +346,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     cancelSequence = true
   ) => {
     if (cancelSequence) {
-      seqTimersRef.current.forEach((t) => window.clearTimeout(t));
-      seqTimersRef.current = [];
+      seqRunIdRef.current += 1;
       lastConsonantTapRef.current = null;
     }
     const nextSeries = consonantSeriesMap.get(consonant) ?? 1;
@@ -405,11 +362,94 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
       return;
     }
 
-    const customAudio = getCustomAudio('syllable', syllable);
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playRevealChime(true, voiceEnabled);
+    speakKhmerSmart({
+      text: syllable,
+      kind: 'syllable',
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabList,
+      fallbackWaitMs: 620,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playRevealChime(true, voiceEnabled);
+        }
+      },
+    });
+  };
+
+  const playVowel = (
+    vowel: string,
+    pulseKey: string,
+    cancelSequence = true,
+    seriesOverride?: ConsonantSeries
+  ) => {
+    let pendingConsonant: {
+      char: string;
+      source: 'table' | 'grid' | 'eq' | 'picker';
+    } | null = null;
+
+    if (cancelSequence) {
+      seqRunIdRef.current += 1;
+      pendingConsonant = !editAudioMode ? lastConsonantTapRef.current : null;
+      lastConsonantTapRef.current = null;
     }
-    speakKhmerText(syllable, voiceEnabled, 0.85, customAudio, 'syllable');
+
+    const effectiveSeries = seriesOverride ?? vowelSeries;
+    setSelectedVowel(vowel);
+    setPointerTarget(pulseKey);
+    triggerPulse(pulseKey);
+
+    if (editAudioMode && cancelSequence) {
+      openInspectorForVowel(vowel, effectiveSeries);
+      return;
+    }
+
+    const runId = seqRunIdRef.current;
+    const idx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vowel));
+
+    // Prepare jump key if consonant -> vowel tapped sequentially
+    let jumpInfo: { targetChar: string; jumpKey: string } | null = null;
+    if (pendingConsonant) {
+      const targetChar = pendingConsonant.char;
+      const targetSyl = `${targetChar}${vowel}`;
+      let jumpKey = 'eq-result';
+      if (
+        (pendingConsonant.source === 'table' || pulseKey.startsWith('table-')) &&
+        chartScope === 'core' &&
+        tableConsonantChars.includes(targetChar)
+      ) {
+        jumpKey = `table-s-${targetSyl}`;
+      } else if (pendingConsonant.source === 'grid' || chartScope === 'all') {
+        jumpKey = `grid-s-${targetSyl}`;
+      }
+      jumpInfo = { targetChar, jumpKey };
+    }
+
+    speakKhmerSmart({
+      text: vowel,
+      kind: 'vowel',
+      vowelSeries: effectiveSeries,
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabList,
+      fallbackWaitMs: 650,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playVowelChime(idx, true, voiceEnabled);
+        }
+      },
+      onDone: jumpInfo
+        ? () => {
+            if (seqRunIdRef.current !== runId) return;
+            window.setTimeout(() => {
+              if (seqRunIdRef.current !== runId) return;
+              playSyllable(jumpInfo.targetChar, vowel, jumpInfo.jumpKey, false);
+            }, 140);
+          }
+        : undefined,
+    });
   };
 
   const handlePlayBlendSequence = () => {
@@ -419,18 +459,69 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     const cNow = selectedConsonant;
     const vNow = selectedVowel;
     const seriesNow = consonantSeriesMap.get(cNow) ?? vowelSeries;
+    const cIdx = Math.max(0, ALL_CONSONANTS.findIndex((c) => c.char === cNow));
+    const vIdx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vNow));
 
-    playConsonant(cNow, 'eq-consonant', false);
+    const items: AudioQueueItem[] = [
+      {
+        text: cNow,
+        kind: 'consonant',
+        rate: 0.85,
+        fallbackWaitMs: 620,
+        onActivate: () => {
+          setSelectedConsonant(cNow);
+          setVowelSeries(seriesNow);
+          setPointerTarget('eq-consonant');
+          triggerPulse('eq-consonant');
+        },
+        onChime: (hasRecorded) => {
+          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playConsonantChime(cIdx, true, voiceEnabled);
+          }
+        },
+      },
+      {
+        text: vNow,
+        kind: 'vowel',
+        vowelSeries: seriesNow,
+        rate: 0.85,
+        fallbackWaitMs: 660,
+        onActivate: () => {
+          setSelectedVowel(vNow);
+          setPointerTarget('eq-vowel');
+          triggerPulse('eq-vowel');
+        },
+        onChime: (hasRecorded) => {
+          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playVowelChime(vIdx, true, voiceEnabled);
+          }
+        },
+      },
+      {
+        text: `${cNow}${vNow}`,
+        kind: 'syllable',
+        rate: 0.85,
+        fallbackWaitMs: 650,
+        onActivate: () => {
+          setPointerTarget('eq-result');
+          triggerPulse('eq-result', 360);
+        },
+        onChime: (hasRecorded) => {
+          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playRevealChime(true, voiceEnabled);
+          }
+        },
+      },
+    ];
 
-    const t1 = window.setTimeout(() => {
-      playVowel(vNow, 'eq-vowel', false, seriesNow);
-    }, 680);
-
-    const t2 = window.setTimeout(() => {
-      playSyllable(cNow, vNow, 'eq-result', false);
-    }, 1420);
-
-    seqTimersRef.current.push(t1, t2);
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabList,
+      defaultRate: 0.85,
+      defaultFallbackWaitMs: 640,
+      gapMs: 140,
+    });
   };
 
   return (
@@ -484,6 +575,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
             pointerConfig={pointerConfig}
             onToggleEnabled={onTogglePointerEnabled}
             onOpenCustomizer={onOpenPointerCustomizer}
+            onChangeSizePx={onChangePointerSize}
           />
           {editAudioMode && (
             <div className="px-3 py-2 rounded-xl bg-pink-50 border border-pink-200 text-xs font-semibold text-pink-900">

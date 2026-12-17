@@ -21,7 +21,7 @@ import {
 import {
   hasKhmerSpeechVoice,
   playSyllableChime,
-  speakKhmerText,
+  speakKhmerSmart,
   stopSpeaking,
   toCustomAudioId,
   toVowelAudioStorageKey,
@@ -333,20 +333,27 @@ export const AudioInspectorModal: React.FC<AudioInspectorModalProps> = ({
       return;
     }
     setPlayingKey(entry.key);
-    if (!entry.audioDataUrl) {
-      playSyllableChime(0, true, true);
-    }
-    speakKhmerText(
-      entry.speakText,
-      true,
-      0.85,
-      entry.audioDataUrl,
-      entry.kind === 'word' ? undefined : entry.kind,
-      entry.vowelSeries || 1
-    );
-    window.setTimeout(() => {
-      setPlayingKey((curr) => (curr === entry.key ? null : curr));
-    }, entry.audioDataUrl ? 1400 : 750);
+    const lookupText =
+      entry.kind === 'vowel' ? entry.storageText.replace(/^s2:/, '') : entry.speakText;
+    speakKhmerSmart({
+      text: lookupText,
+      kind: entry.kind,
+      vowelSeries: entry.vowelSeries || 1,
+      preferredVocab: entry.vocabItem,
+      voiceEnabled: true,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabList,
+      fallbackWaitMs: 750,
+      onChime: (hasRecorded) => {
+        if (!hasRecorded) {
+          playSyllableChime(0, true, true);
+        }
+      },
+      onDone: () => {
+        setPlayingKey((curr) => (curr === entry.key ? null : curr));
+      },
+    });
   };
 
   const handleAddCustomSyllable = (syllableText: string) => {

@@ -26,12 +26,14 @@ import {
   WordVisibilityMode,
 } from '../types/reading';
 import {
+  AudioQueueItem,
   isChimeModeEnabled,
   isVoiceModeEnabled,
+  playAudioTokenQueue,
   playRevealChime,
   playSuccessFanfare,
   playSyllableChime,
-  speakKhmerText,
+  speakKhmerSmart,
   stopSpeaking,
   toCustomAudioId,
 } from '../utils/audio';
@@ -61,12 +63,19 @@ interface ReadingStageProps {
   pointerConfig: PointerConfig;
   onTogglePointerEnabled: () => void;
   onOpenPointerCustomizer: () => void;
+  onChangePointerSize?: (sizePx: number) => void;
 }
 
 const SPEED_MS: Record<ReadingSpeed, number> = {
   slow: 820,
   normal: 560,
   fast: 380,
+};
+
+const SPEED_GAP_MS: Record<ReadingSpeed, number> = {
+  slow: 220,
+  normal: 110,
+  fast: 45,
 };
 
 export const ReadingStage: React.FC<ReadingStageProps> = ({
@@ -89,6 +98,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   pointerConfig,
   onTogglePointerEnabled,
   onOpenPointerCustomizer,
+  onChangePointerSize,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -109,12 +119,11 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   const [showSampleSheet, setShowSampleSheet] = useState(false);
   const [editAudioMode, setEditAudioMode] = useState(false);
 
-  const playbackTimersRef = useRef<number[]>([]);
+  const playbackRunIdRef = useRef(0);
   const tokenRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const clearPlayback = () => {
-    playbackTimersRef.current.forEach((t) => window.clearTimeout(t));
-    playbackTimersRef.current = [];
+    playbackRunIdRef.current += 1;
     setActiveToken(null);
     setIsAutoPlaying(false);
     stopSpeaking();
@@ -159,9 +168,6 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlaySignal]);
 
-  const getSyllableAudio = (text: string): string | undefined =>
-    customAudioMap[toCustomAudioId('syllable', text)]?.audioDataUrl;
-
   const getRowTokensForDisplay = (row: ReadingRow) => {
     const tokens = parseRowTokens(row);
     return tokens.filter(
@@ -200,21 +206,31 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       });
       return;
     }
+    const runId = ++playbackRunIdRef.current;
     setActiveToken({ rowId, tokenIndex: idx });
-    const customAudio = getSyllableAudio(syllable);
-    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
-      playSyllableChime(idx, true, voiceEnabled);
-    }
-    speakKhmerText(syllable, voiceEnabled, 0.85, customAudio, 'syllable');
 
-    const timer = window.setTimeout(() => {
-      setActiveToken((prev) =>
-        prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === idx
-          ? null
-          : prev
-      );
-    }, voiceEnabled && customAudio ? 850 : 500);
-    playbackTimersRef.current.push(timer);
+    speakKhmerSmart({
+      text: syllable,
+      kind: 'syllable',
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabMap,
+      fallbackWaitMs: 520,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playSyllableChime(idx, true, voiceEnabled);
+        }
+      },
+      onDone: () => {
+        if (playbackRunIdRef.current !== runId) return;
+        setActiveToken((prev) =>
+          prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === idx
+            ? null
+            : prev
+        );
+      },
+    });
   };
 
   const getVocab = (id: string): VocabItem | undefined => vocabMap[id];
@@ -231,6 +247,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       return;
     }
 
+    const runId = ++playbackRunIdRef.current;
     setActiveToken({ rowId, tokenIndex: tokenIdx });
 
     if (visibilityMode === 'peek') {
@@ -242,51 +259,64 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
       }));
     }
 
-    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-      playRevealChime(true, voiceEnabled);
-    }
-    speakKhmerText(vocab.word, voiceEnabled, 0.85, vocab.audioDataUrl);
     onMarkRowCompleted(rowId);
 
-    const timer = window.setTimeout(() => {
-      setActiveToken((prev) =>
-        prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === tokenIdx
-          ? null
-          : prev
-      );
-    }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
-    playbackTimersRef.current.push(timer);
+    speakKhmerSmart({
+      text: vocab.word,
+      kind: 'word',
+      preferredVocab: vocab,
+      voiceEnabled,
+      rate: 0.85,
+      customAudioMap,
+      vocabItems: vocabMap,
+      fallbackWaitMs: 650,
+      onChime: (hasRecorded) => {
+        if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+          playRevealChime(true, voiceEnabled);
+        }
+      },
+      onDone: () => {
+        if (playbackRunIdRef.current !== runId) return;
+        setActiveToken((prev) =>
+          prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === tokenIdx
+            ? null
+            : prev
+        );
+      },
+    });
   };
 
-  const scheduleRowPlayback = (row: ReadingRow, startOffsetMs: number, isFinalInPage: boolean) => {
+  const buildRowQueueItems = (row: ReadingRow): AudioQueueItem[] => {
     const stepMs = SPEED_MS[speed];
+    const tokenRate = speed === 'slow' ? 0.72 : speed === 'fast' ? 0.98 : 0.9;
     const tokens = getRowTokensForDisplay(row);
-    let elapsed = 0;
 
-    tokens.forEach((tok, idx) => {
-      const triggerAt = startOffsetMs + elapsed;
+    return tokens.map((tok, idx): AudioQueueItem => {
       if (tok.type === 'syllable') {
-        const customSylAudio = getSyllableAudio(tok.text);
-        const t = window.setTimeout(() => {
-          setActiveToken({ rowId: row.id, tokenIndex: idx });
-          if (chimeEnabled && (!voiceEnabled || !customSylAudio)) {
-            playSyllableChime(idx, true, voiceEnabled);
-          }
-          speakKhmerText(
-            tok.text,
-            voiceEnabled,
-            speed === 'slow' ? 0.72 : 0.9,
-            customSylAudio,
-            'syllable'
-          );
-        }, triggerAt);
-        playbackTimersRef.current.push(t);
-        elapsed += stepMs;
-      } else {
-        const vocab = getVocab(tok.pictureId);
-        const waitMs =
-          voiceEnabled && vocab?.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
-        const tPic = window.setTimeout(() => {
+        return {
+          text: tok.text,
+          kind: 'syllable',
+          rate: tokenRate,
+          fallbackWaitMs: stepMs,
+          onActivate: () => {
+            setActiveToken({ rowId: row.id, tokenIndex: idx });
+          },
+          onChime: (hasRecorded) => {
+            if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+              playSyllableChime(idx, true, voiceEnabled);
+            }
+          },
+        };
+      }
+
+      const vocab = getVocab(tok.pictureId);
+      return {
+        text: vocab?.word || '',
+        kind: 'word',
+        preferredVocab: vocab,
+        rate: speed === 'slow' ? 0.75 : speed === 'fast' ? 0.98 : 0.9,
+        fallbackWaitMs: Math.max(stepMs, 650),
+        onActivate: () => {
           setActiveToken({ rowId: row.id, tokenIndex: idx });
           if (visibilityMode === 'peek') {
             setRevealedRows((prev) => ({
@@ -295,84 +325,81 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               [`${row.id}:${idx}`]: true,
             }));
           }
-          if (vocab) {
-            if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
-              playRevealChime(true, voiceEnabled);
-            }
-            speakKhmerText(
-              vocab.word,
-              voiceEnabled,
-              speed === 'slow' ? 0.75 : 0.9,
-              vocab.audioDataUrl
-            );
-          }
           onMarkRowCompleted(row.id);
-        }, triggerAt);
-        playbackTimersRef.current.push(tPic);
-        elapsed += waitMs;
-      }
+        },
+        onChime: (hasRecorded) => {
+          if (vocab && chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playRevealChime(true, voiceEnabled);
+          }
+        },
+      };
     });
-
-    if (isFinalInPage) {
-      const tEnd = window.setTimeout(() => {
-        setActiveToken(null);
-        setIsAutoPlaying(false);
-        onMarkRowCompleted(row.id);
-        playSuccessFanfare(chimeEnabled);
-      }, startOffsetMs + elapsed + 220);
-      playbackTimersRef.current.push(tEnd);
-    }
-
-    return elapsed + 350;
   };
 
   const handlePlayRow = (row: ReadingRow) => {
     clearPlayback();
+    const items = buildRowQueueItems(row);
+    if (items.length === 0) return;
+
+    const runId = ++playbackRunIdRef.current;
     setIsAutoPlaying(true);
-    scheduleRowPlayback(row, 0, true);
+
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabMap,
+      defaultRate: speed === 'slow' ? 0.75 : 0.9,
+      defaultFallbackWaitMs: SPEED_MS[speed],
+      gapMs: SPEED_GAP_MS[speed],
+      onDone: () => {
+        if (playbackRunIdRef.current !== runId) return;
+        setActiveToken(null);
+        setIsAutoPlaying(false);
+        onMarkRowCompleted(row.id);
+        playSuccessFanfare(chimeEnabled);
+      },
+    });
   };
 
   const handlePlayAllRows = () => {
     clearPlayback();
+    const runId = ++playbackRunIdRef.current;
     setIsAutoPlaying(true);
 
     const stepMs = SPEED_MS[speed];
-    const titleAudio = getSyllableAudio(lesson.title);
-    const titleWaitMs =
-      voiceEnabled && titleAudio
-        ? Math.max(stepMs, 1150)
-        : Math.max(stepMs, 820);
+    const items: AudioQueueItem[] = [
+      {
+        text: lesson.title,
+        kind: 'syllable',
+        rate: speed === 'slow' ? 0.72 : 0.88,
+        fallbackWaitMs: Math.max(stepMs, 820),
+        onActivate: () => {
+          setActiveToken('title');
+        },
+        onChime: (hasRecorded) => {
+          if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+            playSyllableChime(0, true, voiceEnabled);
+          }
+        },
+      },
+      ...visibleRows.flatMap((row) => buildRowQueueItems(row)),
+    ];
 
-    // Always start reading from the lesson title
-    const tTitle = window.setTimeout(() => {
-      setActiveToken('title');
-      if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
-        playSyllableChime(0, true, voiceEnabled);
-      }
-      speakKhmerText(
-        lesson.title,
-        voiceEnabled,
-        speed === 'slow' ? 0.72 : 0.88,
-        titleAudio,
-        'syllable'
-      );
-    }, 40);
-    playbackTimersRef.current.push(tTitle);
-
-    let offset = 40 + titleWaitMs + 220;
-    if (visibleRows.length === 0) {
-      const tEnd = window.setTimeout(() => {
+    playAudioTokenQueue(items, {
+      voiceEnabled,
+      customAudioMap,
+      vocabItems: vocabMap,
+      defaultRate: speed === 'slow' ? 0.75 : 0.88,
+      defaultFallbackWaitMs: stepMs,
+      gapMs: SPEED_GAP_MS[speed] + 40,
+      onDone: () => {
+        if (playbackRunIdRef.current !== runId) return;
         setActiveToken(null);
         setIsAutoPlaying(false);
-      }, offset);
-      playbackTimersRef.current.push(tEnd);
-      return;
-    }
-
-    visibleRows.forEach((row, idx) => {
-      const isLast = idx === visibleRows.length - 1;
-      const duration = scheduleRowPlayback(row, offset, isLast);
-      offset += duration;
+        if (visibleRows.length > 0) {
+          playSuccessFanfare(chimeEnabled);
+        }
+      },
     });
   };
 
@@ -470,16 +497,26 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                   });
                   return;
                 }
+                const runId = ++playbackRunIdRef.current;
                 setActiveToken('title');
-                const titleAudio = getSyllableAudio(lesson.title);
-                if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
-                  playSyllableChime(0, true, voiceEnabled);
-                }
-                speakKhmerText(lesson.title, voiceEnabled, 0.85, titleAudio, 'syllable');
-                const t = window.setTimeout(() => {
-                  setActiveToken((prev) => (prev === 'title' ? null : prev));
-                }, voiceEnabled && titleAudio ? 950 : 650);
-                playbackTimersRef.current.push(t);
+                speakKhmerSmart({
+                  text: lesson.title,
+                  kind: 'syllable',
+                  voiceEnabled,
+                  rate: 0.85,
+                  customAudioMap,
+                  vocabItems: vocabMap,
+                  fallbackWaitMs: 650,
+                  onChime: (hasRecorded) => {
+                    if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+                      playSyllableChime(0, true, voiceEnabled);
+                    }
+                  },
+                  onDone: () => {
+                    if (playbackRunIdRef.current !== runId) return;
+                    setActiveToken((prev) => (prev === 'title' ? null : prev));
+                  },
+                });
               }}
               className={`relative group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2.5 py-1.5 -mx-2 transition-all duration-150 ${
                 activeToken === 'title'
@@ -960,6 +997,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               pointerConfig={pointerConfig}
               onToggleEnabled={onTogglePointerEnabled}
               onOpenCustomizer={onOpenPointerCustomizer}
+              onChangeSizePx={onChangePointerSize}
             />
           </div>
 

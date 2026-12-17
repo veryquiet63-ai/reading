@@ -1,4 +1,10 @@
-import { AudioMode, ConsonantSeries, CustomAudioKind } from '../types/reading';
+import {
+  AudioMode,
+  ConsonantSeries,
+  CustomAudioItem,
+  CustomAudioKind,
+  VocabItem,
+} from '../types/reading';
 
 let audioContext: AudioContext | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -7,6 +13,8 @@ let bgMusicTimer: number | null = null;
 let bgMusicStep = 0;
 let cachedVoices: SpeechSynthesisVoice[] = [];
 let voicesListenerAttached = false;
+let playbackEpoch = 0;
+let activePlaybackAbort: (() => void) | null = null;
 
 export const MAX_AUDIO_DATA_URL_LENGTH = 350000;
 const TARGET_SAMPLE_RATE = 22050;
@@ -361,6 +369,12 @@ export function hasKhmerSpeechVoice(): boolean {
 }
 
 export function stopSpeaking(): void {
+  playbackEpoch += 1;
+  if (activePlaybackAbort) {
+    const abortFn = activePlaybackAbort;
+    activePlaybackAbort = null;
+    abortFn();
+  }
   if (pendingSpeechTimer !== null) {
     window.clearTimeout(pendingSpeechTimer);
     pendingSpeechTimer = null;
@@ -387,11 +401,18 @@ function speakViaSynthesis(
   text: string,
   rate = 0.85,
   kind?: CustomAudioKind,
-  vowelSeries: ConsonantSeries = 1
+  vowelSeries: ConsonantSeries = 1,
+  onEnd?: () => void
 ): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onEnd?.();
+    return;
+  }
   const speakable = normalizeKhmerForSpeech(text, kind, vowelSeries);
-  if (!speakable) return;
+  if (!speakable) {
+    onEnd?.();
+    return;
+  }
 
   const voices = ensureSpeechVoicesLoaded();
   const khmerVoice = voices.find((v) => v.lang.toLowerCase().startsWith('km'));
@@ -408,9 +429,13 @@ function speakViaSynthesis(
       utterance.lang = 'km-KH';
       utterance.rate = rate;
       utterance.pitch = 1.04;
+      if (onEnd) {
+        utterance.onend = () => onEnd();
+        utterance.onerror = () => onEnd();
+      }
       window.speechSynthesis.speak(utterance);
     } catch {
-      // ignore synthesis errors
+      onEnd?.();
     }
   };
 
@@ -474,6 +499,442 @@ export function speakKhmerText(
   }
 
   speakViaSynthesis(text, rate, kind, vowelSeries);
+}
+
+export interface AudioLookupContext {
+  customAudioMap: Record<string, CustomAudioItem>;
+  vocabItems?: VocabItem[] | Record<string, VocabItem>;
+}
+
+export function normalizeAudioLookupText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ');
+}
+
+function toVocabArray(vocabItems?: VocabItem[] | Record<string, VocabItem>): VocabItem[] {
+  if (!vocabItems) return [];
+  return Array.isArray(vocabItems) ? vocabItems : Object.values(vocabItems);
+}
+
+function lookupVocabAudio(
+  cleanText: string,
+  vocabItems?: VocabItem[] | Record<string, VocabItem>
+): string | undefined {
+  if (!cleanText || !vocabItems) return undefined;
+  const list = toVocabArray(vocabItems);
+  for (const item of list) {
+    if (item.audioDataUrl && normalizeAudioLookupText(item.word) === cleanText) {
+      return item.audioDataUrl;
+    }
+  }
+  return undefined;
+}
+
+function lookupSyllableAudio(
+  cleanText: string,
+  customAudioMap: Record<string, CustomAudioItem>
+): string | undefined {
+  if (!cleanText) return undefined;
+  const direct = customAudioMap[toCustomAudioId('syllable', cleanText)]?.audioDataUrl;
+  if (direct) return direct;
+  for (const item of Object.values(customAudioMap)) {
+    if (
+      item.kind === 'syllable' &&
+      item.audioDataUrl &&
+      normalizeAudioLookupText(item.text) === cleanText
+    ) {
+      return item.audioDataUrl;
+    }
+  }
+  return undefined;
+}
+
+function lookupConsonantAudio(
+  cleanText: string,
+  customAudioMap: Record<string, CustomAudioItem>
+): string | undefined {
+  if (!cleanText) return undefined;
+  return customAudioMap[toCustomAudioId('consonant', cleanText)]?.audioDataUrl;
+}
+
+export function resolveRecordedAudioUrl(
+  params: {
+    text: string;
+    kind?: 'word' | CustomAudioKind;
+    vowelSeries?: ConsonantSeries;
+    preferredVocab?: VocabItem;
+  } & AudioLookupContext
+): string | undefined {
+  const {
+    text,
+    kind = 'syllable',
+    vowelSeries = 1,
+    customAudioMap,
+    vocabItems,
+    preferredVocab,
+  } = params;
+
+  const clean = normalizeAudioLookupText(text);
+
+  if (kind === 'word') {
+    if (preferredVocab?.audioDataUrl) return preferredVocab.audioDataUrl;
+    if (!clean) return undefined;
+    return (
+      lookupVocabAudio(clean, vocabItems) ||
+      lookupSyllableAudio(clean, customAudioMap) ||
+      lookupConsonantAudio(clean, customAudioMap)
+    );
+  }
+
+  if (!clean) return undefined;
+
+  if (kind === 'consonant') {
+    return (
+      lookupConsonantAudio(clean, customAudioMap) ||
+      lookupSyllableAudio(clean, customAudioMap) ||
+      lookupVocabAudio(clean, vocabItems)
+    );
+  }
+
+  if (kind === 'vowel') {
+    const key = toVowelAudioStorageKey(clean, vowelSeries);
+    const vowelClip = customAudioMap[toCustomAudioId('vowel', key)]?.audioDataUrl;
+    if (vowelClip) return vowelClip;
+    const spoken = getVowelSpokenText(clean, vowelSeries);
+    return (
+      lookupSyllableAudio(spoken, customAudioMap) ||
+      lookupVocabAudio(spoken, vocabItems)
+    );
+  }
+
+  // kind === 'syllable'
+  return (
+    lookupSyllableAudio(clean, customAudioMap) ||
+    preferredVocab?.audioDataUrl ||
+    lookupVocabAudio(clean, vocabItems) ||
+    lookupConsonantAudio(clean, customAudioMap)
+  );
+}
+
+interface ResolvedAudioSegment {
+  text: string;
+  kind?: CustomAudioKind;
+  vowelSeries?: ConsonantSeries;
+  audioDataUrl?: string;
+}
+
+function resolveAudioSegments(
+  params: {
+    text: string;
+    kind?: 'word' | CustomAudioKind;
+    vowelSeries?: ConsonantSeries;
+    preferredVocab?: VocabItem;
+  } & AudioLookupContext
+): ResolvedAudioSegment[] {
+  const clean = normalizeAudioLookupText(params.text);
+  const directUrl = resolveRecordedAudioUrl(params);
+  const fallbackKind: CustomAudioKind | undefined =
+    params.kind === 'word' ? undefined : params.kind;
+
+  if (directUrl) {
+    return [
+      {
+        text: clean || params.text,
+        kind: fallbackKind,
+        vowelSeries: params.vowelSeries,
+        audioDataUrl: directUrl,
+      },
+    ];
+  }
+
+  // If a multi-word title or phrase has no single combined recording,
+  // check whether its constituent tokens have recorded clips (e.g. "ចា ចា" -> "ចា" + "ចា").
+  if (clean.includes(' ')) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length > 1) {
+      const partSegments: ResolvedAudioSegment[] = parts.map((part) => ({
+        text: part,
+        kind: 'syllable',
+        audioDataUrl: resolveRecordedAudioUrl({
+          text: part,
+          kind: 'syllable',
+          customAudioMap: params.customAudioMap,
+          vocabItems: params.vocabItems,
+        }),
+      }));
+      if (partSegments.some((s) => Boolean(s.audioDataUrl))) {
+        return partSegments;
+      }
+    }
+  }
+
+  return [
+    {
+      text: clean || params.text,
+      kind: fallbackKind,
+      vowelSeries: params.vowelSeries,
+      audioDataUrl: undefined,
+    },
+  ];
+}
+
+function waitMsEpoch(ms: number, epoch: number): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(epoch === playbackEpoch);
+  return new Promise((resolve) => {
+    let settled = false;
+    const prevAbort = activePlaybackAbort;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timerId);
+      if (activePlaybackAbort === abortSelf) {
+        activePlaybackAbort = null;
+      }
+      resolve(ok);
+    };
+    const abortSelf = () => {
+      prevAbort?.();
+      finish(false);
+    };
+    activePlaybackAbort = abortSelf;
+    const timerId = window.setTimeout(() => {
+      finish(epoch === playbackEpoch);
+    }, ms);
+  });
+}
+
+function playRecordedClipEpoch(
+  audioDataUrl: string,
+  rate: number,
+  epoch: number
+): Promise<boolean> {
+  if (typeof window === 'undefined' || epoch !== playbackEpoch) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let audio: HTMLAudioElement | null = null;
+    let safetyTimer: number | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+      }
+      if (audio && activeAudioEl === audio) {
+        activeAudioEl = null;
+      }
+      if (activePlaybackAbort === abortSelf) {
+        activePlaybackAbort = null;
+      }
+      resolve(ok && epoch === playbackEpoch);
+    };
+
+    const abortSelf = () => {
+      if (audio) {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+      finish(false);
+    };
+
+    try {
+      audio = new Audio(audioDataUrl);
+      if (rate !== 1) {
+        audio.playbackRate = Math.min(1.4, Math.max(0.7, rate));
+      }
+      activeAudioEl = audio;
+      activePlaybackAbort = abortSelf;
+
+      safetyTimer = window.setTimeout(() => finish(true), 8500);
+      audio.addEventListener('ended', () => finish(true), { once: true });
+      audio.addEventListener('error', () => finish(true), { once: true });
+      audio.play().catch(() => finish(true));
+    } catch {
+      finish(true);
+    }
+  });
+}
+
+function speakTtsAndWaitEpoch(
+  text: string,
+  rate: number,
+  kind: CustomAudioKind | undefined,
+  vowelSeries: ConsonantSeries,
+  minWaitMs: number,
+  epoch: number
+): Promise<boolean> {
+  if (epoch !== playbackEpoch) return Promise.resolve(false);
+  let ttsDone = false;
+  speakViaSynthesis(text, rate, kind, vowelSeries, () => {
+    ttsDone = true;
+  });
+
+  return waitMsEpoch(minWaitMs, epoch).then(async (ok) => {
+    if (!ok) return false;
+    // If real Khmer TTS is still speaking a longer phrase, wait cleanly up to 1.2s more
+    const startedExtra = Date.now();
+    while (
+      !ttsDone &&
+      epoch === playbackEpoch &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      window.speechSynthesis.speaking &&
+      Date.now() - startedExtra < 1200
+    ) {
+      const stepOk = await waitMsEpoch(80, epoch);
+      if (!stepOk) return false;
+    }
+    return epoch === playbackEpoch;
+  });
+}
+
+export interface AudioQueueItem {
+  text: string;
+  kind?: 'word' | CustomAudioKind;
+  vowelSeries?: ConsonantSeries;
+  preferredVocab?: VocabItem;
+  rate?: number;
+  fallbackWaitMs?: number;
+  onActivate?: () => void;
+  onChime?: (hasRecordedAudio: boolean) => void;
+}
+
+export interface PlayAudioQueueOptions extends AudioLookupContext {
+  voiceEnabled: boolean;
+  defaultRate?: number;
+  defaultFallbackWaitMs?: number;
+  gapMs?: number;
+  onDone?: () => void;
+}
+
+export function playAudioTokenQueue(
+  items: AudioQueueItem[],
+  options: PlayAudioQueueOptions
+): () => void {
+  stopSpeaking();
+  const myEpoch = playbackEpoch;
+  const {
+    voiceEnabled,
+    customAudioMap,
+    vocabItems,
+    defaultRate = 0.85,
+    defaultFallbackWaitMs = 560,
+    gapMs = 110,
+    onDone,
+  } = options;
+
+  void (async () => {
+    for (let i = 0; i < items.length; i++) {
+      if (myEpoch !== playbackEpoch) return;
+      const item = items[i];
+      item.onActivate?.();
+
+      const segments = resolveAudioSegments({
+        text: item.text,
+        kind: item.kind,
+        vowelSeries: item.vowelSeries,
+        preferredVocab: item.preferredVocab,
+        customAudioMap,
+        vocabItems,
+      });
+
+      const hasAnyRecording = segments.some((s) => Boolean(s.audioDataUrl));
+      item.onChime?.(hasAnyRecording);
+
+      const rate = item.rate ?? defaultRate;
+      const baseFallbackMs = item.fallbackWaitMs ?? defaultFallbackWaitMs;
+
+      for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+        if (myEpoch !== playbackEpoch) return;
+        const seg = segments[sIdx];
+        const segFallbackMs =
+          segments.length > 1
+            ? Math.max(420, Math.round(baseFallbackMs * 0.85))
+            : baseFallbackMs;
+
+        if (voiceEnabled && seg.audioDataUrl) {
+          const clipRate = rate < 0.8 ? 0.88 : rate > 0.95 ? 1.1 : 1.0;
+          const ok = await playRecordedClipEpoch(seg.audioDataUrl, clipRate, myEpoch);
+          if (!ok) return;
+        } else if (voiceEnabled) {
+          const ok = await speakTtsAndWaitEpoch(
+            seg.text,
+            rate,
+            seg.kind,
+            seg.vowelSeries ?? 1,
+            segFallbackMs,
+            myEpoch
+          );
+          if (!ok) return;
+        } else {
+          const ok = await waitMsEpoch(segFallbackMs, myEpoch);
+          if (!ok) return;
+        }
+
+        if (sIdx < segments.length - 1) {
+          const pauseOk = await waitMsEpoch(70, myEpoch);
+          if (!pauseOk) return;
+        }
+      }
+
+      if (i < items.length - 1) {
+        const gapOk = await waitMsEpoch(gapMs, myEpoch);
+        if (!gapOk) return;
+      }
+    }
+
+    if (myEpoch === playbackEpoch) {
+      onDone?.();
+    }
+  })();
+
+  return () => {
+    if (myEpoch === playbackEpoch) {
+      stopSpeaking();
+    }
+  };
+}
+
+export function speakKhmerSmart(
+  params: {
+    text: string;
+    kind?: 'word' | CustomAudioKind;
+    vowelSeries?: ConsonantSeries;
+    preferredVocab?: VocabItem;
+    voiceEnabled: boolean;
+    rate?: number;
+    fallbackWaitMs?: number;
+    onChime?: (hasRecordedAudio: boolean) => void;
+    onDone?: () => void;
+  } & AudioLookupContext
+): () => void {
+  return playAudioTokenQueue(
+    [
+      {
+        text: params.text,
+        kind: params.kind,
+        vowelSeries: params.vowelSeries,
+        preferredVocab: params.preferredVocab,
+        rate: params.rate,
+        fallbackWaitMs: params.fallbackWaitMs,
+        onChime: params.onChime,
+      },
+    ],
+    {
+      voiceEnabled: params.voiceEnabled,
+      customAudioMap: params.customAudioMap,
+      vocabItems: params.vocabItems,
+      defaultRate: params.rate ?? 0.85,
+      defaultFallbackWaitMs: params.fallbackWaitMs ?? 560,
+      gapMs: 0,
+      onDone: params.onDone,
+    }
+  );
 }
 
 export function getSupportedAudioMimeType(): string | undefined {

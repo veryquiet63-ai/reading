@@ -55,9 +55,11 @@ interface SyllableBlenderProps {
 
 type SeriesFilter = 'all' | '1' | '2';
 type ChartScope = 'core' | 'all';
+type TapBlendMode = 'manual' | 'auto-from-c' | 'auto-on-v';
 
 const DEFAULT_S1_TABLE = ['ក', 'ខ', 'ច', 'ឆ'];
 const TABLE_4_STORAGE_KEY = 'khmer_blender_table_4_chars';
+const TAP_MODE_STORAGE_KEY = 'khmer_blender_tap_mode_v1';
 
 const QUICK_FOUR_PRESETS: { label: string; chars: string[] }[] = [
   { label: 'គំរូដើម (ក ខ ច ឆ)', chars: ['ក', 'ខ', 'ច', 'ឆ'] },
@@ -89,6 +91,18 @@ function loadSavedTableFourChars(): string[] {
   return DEFAULT_S1_TABLE;
 }
 
+function loadSavedTapBlendMode(): TapBlendMode {
+  try {
+    const raw = localStorage.getItem(TAP_MODE_STORAGE_KEY);
+    if (raw === 'manual' || raw === 'auto-from-c' || raw === 'auto-on-v') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return 'manual';
+}
+
 export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   audioMode,
   onChangeAudioMode,
@@ -107,6 +121,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('all');
   const [vowelSeries, setVowelSeries] = useState<ConsonantSeries>(1);
   const [chartScope, setChartScope] = useState<ChartScope>('core');
+  const [tapBlendMode, setTapBlendMode] = useState<TapBlendMode>(loadSavedTapBlendMode);
   const [tableConsonantChars, setTableConsonantChars] = useState<string[]>(
     loadSavedTableFourChars
   );
@@ -141,6 +156,14 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
       // Ignore storage write error
     }
   }, [tableConsonantChars]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TAP_MODE_STORAGE_KEY, tapBlendMode);
+    } catch {
+      // Ignore storage write error
+    }
+  }, [tapBlendMode]);
 
   const clearTimers = () => {
     if (pulseTimerRef.current !== null) {
@@ -283,27 +306,38 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     });
   };
 
+  const handleChangeTapBlendMode = (nextMode: TapBlendMode) => {
+    clearTimers();
+    stopSpeaking();
+    lastConsonantTapRef.current = null;
+    setTapBlendMode(nextMode);
+  };
+
   const playConsonant = (consonant: string, pulseKey: string, cancelSequence = true) => {
+    const source: 'table' | 'grid' | 'eq' | 'picker' = pulseKey.startsWith('table-')
+      ? 'table'
+      : pulseKey.startsWith('grid-')
+      ? 'grid'
+      : pulseKey.startsWith('eq-')
+      ? 'eq'
+      : 'picker';
+
+    let effectiveTableChars = tableConsonantChars;
+
     if (cancelSequence) {
       seqRunIdRef.current += 1;
-      const source: 'table' | 'grid' | 'eq' | 'picker' = pulseKey.startsWith('table-')
-        ? 'table'
-        : pulseKey.startsWith('grid-')
-        ? 'grid'
-        : pulseKey.startsWith('eq-')
-        ? 'eq'
-        : 'picker';
-      lastConsonantTapRef.current = editAudioMode ? null : { char: consonant, source };
+      lastConsonantTapRef.current =
+        !editAudioMode && tapBlendMode === 'auto-on-v'
+          ? { char: consonant, source }
+          : null;
 
       // When picking a consonant in the 33-consonant selector, also place it into the 4-letter table
       if (source === 'picker' && !editAudioMode && !tableConsonantChars.includes(consonant)) {
         const targetSlot = nextPickerInsertSlotRef.current % 4;
-        setTableConsonantChars((prev) => {
-          if (prev.includes(consonant)) return prev;
-          const next = [...prev];
-          next[targetSlot] = consonant;
-          return next;
-        });
+        const nextFour = [...tableConsonantChars];
+        nextFour[targetSlot] = consonant;
+        effectiveTableChars = nextFour;
+        setTableConsonantChars(nextFour);
         nextPickerInsertSlotRef.current = (targetSlot + 1) % 4;
         setActiveTableSlot((targetSlot + 1) % 4);
       }
@@ -323,6 +357,95 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     }
 
     const idx = Math.max(0, ALL_CONSONANTS.findIndex((c) => c.char === consonant));
+
+    if (cancelSequence && tapBlendMode === 'auto-from-c') {
+      const vNow = selectedVowel;
+      const sylNow = `${consonant}${vNow}`;
+      const vIdx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vNow));
+
+      let vowelTargetKey = 'eq-vowel';
+      let syllableTargetKey = 'eq-result';
+      if (source === 'table') {
+        vowelTargetKey = 'table-header-v';
+        syllableTargetKey = effectiveTableChars.includes(consonant)
+          ? `table-s-${sylNow}`
+          : 'eq-result';
+      } else if (source === 'grid') {
+        vowelTargetKey = 'eq-vowel';
+        syllableTargetKey = `grid-s-${sylNow}`;
+      } else if (source === 'picker') {
+        vowelTargetKey = chartScope === 'core' ? 'table-header-v' : 'eq-vowel';
+        syllableTargetKey =
+          chartScope === 'core' && effectiveTableChars.includes(consonant)
+            ? `table-s-${sylNow}`
+            : chartScope === 'all'
+            ? `grid-s-${sylNow}`
+            : 'eq-result';
+      }
+
+      const items: AudioQueueItem[] = [
+        {
+          text: consonant,
+          kind: 'consonant',
+          rate: 0.85,
+          fallbackWaitMs: 560,
+          onActivate: () => {
+            setSelectedConsonant(consonant);
+            setVowelSeries(nextSeries);
+            setPointerTarget(pulseKey);
+            triggerPulse(pulseKey);
+          },
+          onChime: (hasRecorded) => {
+            if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+              playConsonantChime(idx, true, voiceEnabled);
+            }
+          },
+        },
+        {
+          text: vNow,
+          kind: 'vowel',
+          vowelSeries: nextSeries,
+          rate: 0.85,
+          fallbackWaitMs: 650,
+          onActivate: () => {
+            setSelectedVowel(vNow);
+            setPointerTarget(vowelTargetKey);
+            triggerPulse(vowelTargetKey);
+          },
+          onChime: (hasRecorded) => {
+            if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+              playVowelChime(vIdx, true, voiceEnabled);
+            }
+          },
+        },
+        {
+          text: sylNow,
+          kind: 'syllable',
+          rate: 0.85,
+          fallbackWaitMs: 650,
+          onActivate: () => {
+            setPointerTarget(syllableTargetKey);
+            triggerPulse(syllableTargetKey, 360);
+          },
+          onChime: (hasRecorded) => {
+            if (chimeEnabled && (!voiceEnabled || !hasRecorded)) {
+              playRevealChime(true, voiceEnabled);
+            }
+          },
+        },
+      ];
+
+      void playAudioTokenQueue(items, {
+        voiceEnabled,
+        customAudioMap,
+        vocabItems: vocabList,
+        defaultRate: 0.85,
+        defaultFallbackWaitMs: 620,
+        gapMs: 140,
+      });
+      return;
+    }
+
     speakKhmerSmart({
       text: consonant,
       kind: 'consonant',
@@ -391,7 +514,10 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
 
     if (cancelSequence) {
       seqRunIdRef.current += 1;
-      pendingConsonant = !editAudioMode ? lastConsonantTapRef.current : null;
+      pendingConsonant =
+        !editAudioMode && tapBlendMode === 'auto-on-v'
+          ? lastConsonantTapRef.current
+          : null;
       lastConsonantTapRef.current = null;
     }
 
@@ -408,7 +534,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     const runId = seqRunIdRef.current;
     const idx = Math.max(0, ALL_VOWELS.findIndex((v) => v.char === vowel));
 
-    // Prepare jump key if consonant -> vowel tapped sequentially
+    // Prepare jump key only when user selected 2-tap consonant -> vowel jump mode
     let jumpInfo: { targetChar: string; jumpKey: string } | null = null;
     if (pendingConsonant) {
       const targetChar = pendingConsonant.char;
@@ -776,6 +902,60 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
                     : 'ទាំង ៣៣ តួ'}
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Interactive Tap & Pointer Auto-Jump Mode Selector */}
+          <div className="rounded-xl border border-stone-200 bg-stone-50/90 p-2.5 sm:p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-stone-800">
+                របៀបចុចអាន &amp; ចង្អុល៖
+              </span>
+              <span className="text-[11px] font-medium text-stone-500">
+                {tapBlendMode === 'manual'
+                  ? 'ចុចតួណា ចង្អុល និងអានតួនោះ'
+                  : tapBlendMode === 'auto-from-c'
+                  ? 'ចុចព្យញ្ជនៈ លោតទៅស្រៈ និងព្យាង្គផ្គុំស្វ័យប្រវត្តិ'
+                  : 'ចុចព្យញ្ជនៈ រួចចុចស្រៈ លោតទៅព្យាង្គផ្គុំ'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                aria-pressed={tapBlendMode === 'manual'}
+                onClick={() => handleChangeTapBlendMode('manual')}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors text-center ${
+                  tapBlendMode === 'manual'
+                    ? 'bg-stone-900 border-stone-900 text-white shadow-xs'
+                    : 'bg-white border-stone-200 text-stone-700 hover:border-stone-400'
+                }`}
+              >
+                {`ចុច ${selectedConsonant} · ចុច ◌${selectedVowel} · ចុច ${combinedSyllable}`}
+              </button>
+              <button
+                type="button"
+                aria-pressed={tapBlendMode === 'auto-from-c'}
+                onClick={() => handleChangeTapBlendMode('auto-from-c')}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors text-center ${
+                  tapBlendMode === 'auto-from-c'
+                    ? 'bg-pink-600 border-pink-600 text-white shadow-xs'
+                    : 'bg-white border-stone-200 text-stone-700 hover:border-pink-400 hover:text-pink-700'
+                }`}
+              >
+                {`ចុច ${selectedConsonant} លោត ◌${selectedVowel} → ${combinedSyllable} ស្វ័យប្រវត្តិ`}
+              </button>
+              <button
+                type="button"
+                aria-pressed={tapBlendMode === 'auto-on-v'}
+                onClick={() => handleChangeTapBlendMode('auto-on-v')}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors text-center ${
+                  tapBlendMode === 'auto-on-v'
+                    ? 'bg-amber-500 border-amber-500 text-stone-950 shadow-xs'
+                    : 'bg-white border-stone-200 text-stone-700 hover:border-amber-400'
+                }`}
+              >
+                {`ចុច ${selectedConsonant} + ◌${selectedVowel} → លោត ${combinedSyllable}`}
+              </button>
             </div>
           </div>
 

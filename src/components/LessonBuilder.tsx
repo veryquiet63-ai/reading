@@ -71,7 +71,11 @@ interface LessonBuilderProps {
   onUpdateVocabItem: (item: VocabItem) => void;
   onDeleteVocabItem: (id: string) => void;
   onResetBuiltInVocabItem: (id: string) => void;
+  customLessons: ReadingLesson[];
+  editingLesson: ReadingLesson | null;
+  onSelectEditingLesson: (lesson: ReadingLesson | null) => void;
   onCreateLesson: (lesson: ReadingLesson) => void;
+  onUpdateLesson: (lesson: ReadingLesson) => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
 }
 
@@ -125,7 +129,11 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   onUpdateVocabItem,
   onDeleteVocabItem,
   onResetBuiltInVocabItem,
+  customLessons,
+  editingLesson,
+  onSelectEditingLesson,
   onCreateLesson,
+  onUpdateLesson,
   onOpenAudioInspector,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
@@ -189,10 +197,60 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
 
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
   const previewTimersRef = useRef<number[]>([]);
+  const previewTokenRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const cleanSubject = subject.trim() || 'ខា';
   const cleanVerb = verb.trim() || 'ឆា';
   const cleanTitle = lessonTitle.trim() || `${cleanSubject} ${cleanSubject}`;
+
+  // Load selected created lesson into the flexible sentence builder for editing
+  useEffect(() => {
+    if (!editingLesson) return;
+    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+    previewTimersRef.current = [];
+    setActivePreviewToken(null);
+    setIsPreviewPlaying(false);
+    stopSpeaking();
+
+    setBuilderMode('sentence');
+    setLessonTitle(editingLesson.title);
+    setTitleManuallyEdited(true);
+
+    const convertedRows: DraftSentenceRow[] = editingLesson.rows.map((row, idx) => ({
+      id: row.id || `edit-row-${idx}-${Date.now()}`,
+      tokens: parseRowTokens(row)
+        .filter((t) => t.type === 'syllable' || Boolean(vocabMap[t.pictureId]))
+        .map((t) =>
+          t.type === 'picture'
+            ? { uid: nextTokenUid(), type: 'picture' as const, pictureId: t.pictureId }
+            : { uid: nextTokenUid(), type: 'syllable' as const, text: t.text }
+        ),
+    }));
+
+    setSentenceRows(
+      convertedRows.length > 0
+        ? convertedRows
+        : [{ id: `edit-row-${Date.now()}`, tokens: [{ uid: nextTokenUid(), type: 'syllable', text: 'ចា' }] }]
+    );
+    setActiveRowIdx(0);
+    setSelectedTokenRef(null);
+    setErrorMsg('');
+    setNoticeMsg(`កំពុងកែសម្រួលមេរៀន «${editingLesson.title}»`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingLesson?.id]);
+
+  // Auto-scroll and keep the active reading token centered during preview playback
+  useEffect(() => {
+    if (!isPreviewPlaying || !activePreviewToken) return;
+    const key =
+      activePreviewToken === 'title'
+        ? '__title__'
+        : `${activePreviewToken.rowIndex}:${activePreviewToken.tokenIndex}`;
+    const el = previewTokenRefs.current[key];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+  }, [isPreviewPlaying, activePreviewToken]);
 
   // Strip permanently deleted pictures from draft states whenever vocabMap updates
   useEffect(() => {
@@ -418,10 +476,35 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   };
 
   const handlePlayAllPreview = () => {
-    if (previewRows.length === 0) return;
+    if (!cleanTitle && previewRows.length === 0) return;
     clearPreviewPlayback();
     setIsPreviewPlaying(true);
-    let offset = 40;
+
+    const stepMs = 560;
+    const titleAudio = getSyllableAudio(cleanTitle);
+    const titleWaitMs =
+      voiceEnabled && titleAudio ? Math.max(stepMs, 1150) : Math.max(stepMs, 820);
+
+    // Always start reading from the lesson title
+    const tTitle = window.setTimeout(() => {
+      setActivePreviewToken('title');
+      if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
+        playSyllableChime(0, true, voiceEnabled);
+      }
+      speakKhmerText(cleanTitle, voiceEnabled, 0.88, titleAudio, 'syllable');
+    }, 40);
+    previewTimersRef.current.push(tTitle);
+
+    let offset = 40 + titleWaitMs + 220;
+    if (previewRows.length === 0) {
+      const tEnd = window.setTimeout(() => {
+        setActivePreviewToken(null);
+        setIsPreviewPlaying(false);
+      }, offset);
+      previewTimersRef.current.push(tEnd);
+      return;
+    }
+
     previewRows.forEach((row, idx) => {
       const isLast = idx === previewRows.length - 1;
       offset += schedulePreviewRow(idx, row, offset, isLast);
@@ -683,11 +766,10 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     setNoticeMsg(`បានលុបរូប «${item.word}» ចេញជាស្ថាពរ។`);
   };
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
+  const buildLessonPayload = (targetId: string): ReadingLesson | null => {
     if (!lessonTitle.trim()) {
       setErrorMsg('សូមបញ្ចូលចំណងជើងមេរៀន។');
-      return;
+      return null;
     }
     if (previewRows.length === 0) {
       setErrorMsg(
@@ -695,17 +777,16 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
           ? 'សូមបន្ថែមពាក្យ ឬ រូបភាពយ៉ាងតិច ១ ក្នុងល្បះ។'
           : 'សូមជ្រើសរើសរូបភាពយ៉ាងតិច ១ សម្រាប់មេរៀន។'
       );
-      return;
+      return null;
     }
 
-    const id = `custom-${Date.now()}`;
     const finalRows: ReadingRow[] = previewRows.map((row, idx) => ({
       ...row,
-      id: `${id}-row-${idx}`,
+      id: `${targetId}-row-${idx}`,
     }));
 
-    const newLesson: ReadingLesson = {
-      id,
+    return {
+      id: targetId,
       title: cleanTitle,
       subtitle:
         builderMode === 'sentence'
@@ -714,10 +795,57 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       isCustom: true,
       rows: finalRows,
     };
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = editingLesson ? editingLesson.id : `custom-${Date.now()}`;
+    const lessonPayload = buildLessonPayload(targetId);
+    if (!lessonPayload) return;
 
     clearPreviewPlayback();
     playSuccessFanfare(chimeEnabled);
-    onCreateLesson(newLesson);
+    if (editingLesson) {
+      onUpdateLesson(lessonPayload);
+    } else {
+      onCreateLesson(lessonPayload);
+    }
+  };
+
+  const handleSaveAsNewLesson = () => {
+    const lessonPayload = buildLessonPayload(`custom-${Date.now()}`);
+    if (!lessonPayload) return;
+    clearPreviewPlayback();
+    playSuccessFanfare(chimeEnabled);
+    onCreateLesson(lessonPayload);
+  };
+
+  const handleStartNewLessonDraft = () => {
+    onSelectEditingLesson(null);
+    setNoticeMsg('');
+    setErrorMsg('');
+    setTitleManuallyEdited(false);
+    setLessonTitle('ចា ចា');
+    const firstPic = vocabList[0]?.id;
+    const secondPic = vocabList[1]?.id || firstPic;
+    const row1Tokens: DraftToken[] = [
+      { uid: nextTokenUid(), type: 'syllable', text: 'ចា' },
+      { uid: nextTokenUid(), type: 'syllable', text: 'ឆា' },
+    ];
+    if (firstPic) {
+      row1Tokens.push({ uid: nextTokenUid(), type: 'picture', pictureId: firstPic });
+    }
+    const row2Tokens: DraftToken[] = [];
+    if (secondPic) {
+      row2Tokens.push({ uid: nextTokenUid(), type: 'picture', pictureId: secondPic });
+    }
+    row2Tokens.push({ uid: nextTokenUid(), type: 'syllable', text: 'ឆ្ងាញ់' });
+    setSentenceRows([
+      { id: `draft-row-1-${Date.now()}`, tokens: row1Tokens },
+      { id: `draft-row-2-${Date.now()}`, tokens: row2Tokens },
+    ]);
+    setActiveRowIdx(0);
+    setSelectedTokenRef(null);
   };
 
   return (
@@ -727,13 +855,80 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     >
       {/* Left Configuration Form */}
       <section className="min-w-0 lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-7 shadow-sm">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900">
-            បង្កើតមេរៀន និង ល្បះអានខ្លួនឯង
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mt-1">
-            កំណត់ចំណងជើងតាមចិត្ត បង្កើតល្បះមួយ ឬ ច្រើន និងចល័តរូបភាពគ្រប់ទីតាំងក្នុងល្បះ
-          </p>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-stone-900">
+                {editingLesson ? `កែសម្រួលមេរៀន៖ ${editingLesson.title}` : 'បង្កើតមេរៀន និង ល្បះអានខ្លួនឯង'}
+              </h1>
+              <p className="text-xs sm:text-sm text-stone-500 mt-1">
+                កំណត់ចំណងជើងតាមចិត្ត បង្កើតល្បះមួយ ឬ ច្រើន និងចល័តរូបភាពគ្រប់ទីតាំងក្នុងល្បះ
+              </p>
+            </div>
+            {editingLesson && (
+              <button
+                type="button"
+                onClick={handleStartNewLessonDraft}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-xs font-semibold text-stone-700 hover:border-pink-400 hover:text-pink-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-pink-600" />
+                <span>បង្កើតមេរៀនថ្មី</span>
+              </button>
+            )}
+          </div>
+
+          {/* Saved Custom Lessons Bar for Re-editing */}
+          {customLessons.length > 0 && (
+            <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-stone-700 inline-flex items-center gap-1.5">
+                  <Pencil className="w-3.5 h-3.5 text-pink-600" />
+                  <span>កែសម្រួលមេរៀនដែលបានបង្កើត ({customLessons.length})៖</span>
+                </span>
+                {editingLesson && (
+                  <button
+                    type="button"
+                    onClick={handleStartNewLessonDraft}
+                    className="text-xs font-semibold text-stone-500 hover:text-stone-900 underline whitespace-nowrap"
+                  >
+                    បោះបង់ការកែ
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+                <button
+                  type="button"
+                  onClick={handleStartNewLessonDraft}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors ${
+                    !editingLesson
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>បង្កើតថ្មី</span>
+                </button>
+                {customLessons.map((item) => {
+                  const isEditingThisLesson = editingLesson?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectEditingLesson(item)}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-lg border font-khmer-textbook text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                        isEditingThisLesson
+                          ? 'bg-pink-600 text-white border-pink-600 shadow-xs'
+                          : 'bg-white text-stone-800 border-stone-200 hover:border-pink-400 hover:text-pink-700'
+                      }`}
+                    >
+                      <Pencil className="w-3 h-3 shrink-0" />
+                      <span>{item.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 1. Custom Lesson Title (Readable + Editable) */}
@@ -1680,14 +1875,25 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
           <p className="text-xs font-semibold text-rose-600">{errorMsg}</p>
         )}
 
-        <div className="pt-2">
+        <div className="pt-2 flex flex-wrap items-center gap-2.5">
           <button
             type="submit"
-            className="w-full sm:w-auto px-6 py-3 rounded-xl bg-pink-600 text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center justify-center gap-2"
+            className="w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-xl bg-pink-600 text-white text-sm font-semibold hover:bg-pink-700 transition-colors inline-flex items-center justify-center gap-2"
           >
-            <PlusCircle className="w-4 h-4" />
-            <span>រក្សាទុក និង អានមេរៀននេះ</span>
+            {editingLesson ? <Check className="w-4 h-4" /> : <PlusCircle className="w-4 h-4" />}
+            <span>{editingLesson ? 'រក្សាទុកការកែសម្រួល' : 'រក្សាទុក និង អានមេរៀននេះ'}</span>
           </button>
+
+          {editingLesson && (
+            <button
+              type="button"
+              onClick={handleSaveAsNewLesson}
+              className="w-full sm:w-auto min-h-[46px] px-5 py-3 rounded-xl border border-stone-300 bg-white text-stone-800 text-sm font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center justify-center gap-2"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>រក្សាទុកជាមេរៀនថ្មី</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -1703,12 +1909,15 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             </span>
           </div>
           <button
+            ref={(el) => {
+              previewTokenRefs.current['__title__'] = el;
+            }}
             type="button"
             onClick={handleTapPreviewTitle}
             title="ចុចដើម្បីស្ដាប់សំឡេងចំណងជើង"
-            className={`min-h-[44px] px-3 py-1 rounded-xl font-khmer-textbook text-2xl font-bold text-[#E11D74] inline-flex items-center gap-2 transition-all max-w-full ${
+            className={`min-h-[44px] px-3 py-1 rounded-xl font-khmer-textbook text-2xl font-bold text-[#E11D74] inline-flex items-center gap-2 transition-all duration-150 max-w-full ${
               activePreviewToken === 'title'
-                ? 'bg-pink-50 scale-105 ring-2 ring-pink-300'
+                ? 'bg-pink-100 ring-2 ring-pink-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
                 : 'hover:bg-pink-50/70 active:scale-95'
             }`}
           >
@@ -1732,7 +1941,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={previewRows.length === 0}
+                disabled={previewRows.length === 0 && !cleanTitle}
                 onClick={handlePlayAllPreview}
                 className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-500 text-stone-950 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
               >
@@ -1813,6 +2022,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                         return (
                           <button
                             key={tok.id}
+                            ref={(el) => {
+                              previewTokenRefs.current[`${rowIdx}:${tokIdx}`] = el;
+                            }}
                             type="button"
                             onClick={() =>
                               handleTapPreviewSyllable(rowIdx, tokIdx, tok.text)
@@ -1823,9 +2035,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                                 : `ស្ដាប់ព្យាង្គ ${tok.text}`
                             }
                             aria-label={`ស្ដាប់ព្យាង្គ ${tok.text}`}
-                            className={`min-h-[44px] px-2 py-1 rounded-xl font-khmer-textbook text-2xl sm:text-3xl font-bold transition-all inline-flex items-center gap-1 select-none ${
+                            className={`min-h-[44px] px-2 py-1 rounded-xl font-khmer-textbook text-2xl sm:text-3xl font-bold transition-all duration-150 inline-flex items-center gap-1 select-none ${
                               isHighlighted
-                                ? 'bg-amber-200 text-stone-950 scale-105 shadow-xs'
+                                ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                 : editAudioMode
                                 ? 'text-pink-700 bg-pink-50/70 hover:bg-pink-100'
                                 : 'text-stone-900 hover:bg-amber-50 active:scale-95'
@@ -1848,6 +2060,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                       return (
                         <button
                           key={tok.id}
+                          ref={(el) => {
+                            previewTokenRefs.current[`${rowIdx}:${tokIdx}`] = el;
+                          }}
                           type="button"
                           onClick={() =>
                             handleTapPreviewPicture(rowIdx, tokIdx, vocab)
@@ -1858,9 +2073,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                               : `ស្ដាប់ពាក្យ ${vocab.word}`
                           }
                           aria-label={`ស្ដាប់ពាក្យ ${vocab.word}`}
-                          className={`min-h-[48px] flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-all ${
+                          className={`min-h-[48px] flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-all duration-150 ${
                             isHighlighted
-                              ? 'bg-amber-100 border-amber-400 scale-105 shadow-xs'
+                              ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
                               : editAudioMode
                               ? 'bg-pink-50/60 border-pink-300 hover:border-pink-500'
                               : 'bg-stone-50 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30 active:scale-95'

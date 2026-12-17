@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Mic,
+  Pencil,
   Play,
   RotateCcw,
   Sparkles,
@@ -51,6 +52,7 @@ interface ReadingStageProps {
   onMarkRowCompleted: (rowId: string) => void;
   onResetLessonProgress: (lessonId: string) => void;
   autoPlaySignal: number;
+  onEditCustomLesson?: (lesson: ReadingLesson) => void;
   onDeleteCustomLesson?: (lessonId: string) => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
 }
@@ -75,6 +77,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   onMarkRowCompleted,
   onResetLessonProgress,
   autoPlaySignal,
+  onEditCustomLesson,
   onDeleteCustomLesson,
   onOpenAudioInspector,
 }) => {
@@ -85,15 +88,20 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   const [visibilityMode, setVisibilityMode] = useState<WordVisibilityMode>('peek');
   const [speed, setSpeed] = useState<ReadingSpeed>('normal');
   const [revealedRows, setRevealedRows] = useState<Record<string, boolean>>({});
-  const [activeToken, setActiveToken] = useState<{
-    rowId: string;
-    tokenIndex: number; // 0..syllables.length (last index = picture)
-  } | null>(null);
+  const [activeToken, setActiveToken] = useState<
+    | {
+        rowId: string;
+        tokenIndex: number;
+      }
+    | 'title'
+    | null
+  >(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [showSampleSheet, setShowSampleSheet] = useState(false);
   const [editAudioMode, setEditAudioMode] = useState(false);
 
   const playbackTimersRef = useRef<number[]>([]);
+  const tokenRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const clearPlayback = () => {
     playbackTimersRef.current.forEach((t) => window.clearTimeout(t));
@@ -102,6 +110,22 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
     setIsAutoPlaying(false);
     stopSpeaking();
   };
+
+  useEffect(() => {
+    if (!isAutoPlaying || !activeToken) return;
+    const key =
+      activeToken === 'title'
+        ? '__title__'
+        : `${activeToken.rowId}:${activeToken.tokenIndex}`;
+    const targetEl = tokenRefs.current[key];
+    if (targetEl) {
+      targetEl.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+        inline: 'nearest',
+      });
+    }
+  }, [activeToken, isAutoPlaying]);
 
   useEffect(() => {
     clearPlayback();
@@ -176,7 +200,9 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
     const timer = window.setTimeout(() => {
       setActiveToken((prev) =>
-        prev?.rowId === rowId && prev?.tokenIndex === idx ? null : prev
+        prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === idx
+          ? null
+          : prev
       );
     }, voiceEnabled && customAudio ? 850 : 500);
     playbackTimersRef.current.push(timer);
@@ -215,7 +241,9 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
     const timer = window.setTimeout(() => {
       setActiveToken((prev) =>
-        prev?.rowId === rowId && prev?.tokenIndex === tokenIdx ? null : prev
+        prev && prev !== 'title' && prev.rowId === rowId && prev.tokenIndex === tokenIdx
+          ? null
+          : prev
       );
     }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
     playbackTimersRef.current.push(timer);
@@ -296,10 +324,42 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   };
 
   const handlePlayAllRows = () => {
-    if (visibleRows.length === 0) return;
     clearPlayback();
     setIsAutoPlaying(true);
-    let offset = 60;
+
+    const stepMs = SPEED_MS[speed];
+    const titleAudio = getSyllableAudio(lesson.title);
+    const titleWaitMs =
+      voiceEnabled && titleAudio
+        ? Math.max(stepMs, 1150)
+        : Math.max(stepMs, 820);
+
+    // Always start reading from the lesson title
+    const tTitle = window.setTimeout(() => {
+      setActiveToken('title');
+      if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
+        playSyllableChime(0, true, voiceEnabled);
+      }
+      speakKhmerText(
+        lesson.title,
+        voiceEnabled,
+        speed === 'slow' ? 0.72 : 0.88,
+        titleAudio,
+        'syllable'
+      );
+    }, 40);
+    playbackTimersRef.current.push(tTitle);
+
+    let offset = 40 + titleWaitMs + 220;
+    if (visibleRows.length === 0) {
+      const tEnd = window.setTimeout(() => {
+        setActiveToken(null);
+        setIsAutoPlaying(false);
+      }, offset);
+      playbackTimersRef.current.push(tEnd);
+      return;
+    }
+
     visibleRows.forEach((row, idx) => {
       const isLast = idx === visibleRows.length - 1;
       const duration = scheduleRowPlayback(row, offset, isLast);
@@ -351,14 +411,28 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
         <div className="flex items-center justify-between md:justify-end gap-3 text-xs text-stone-500 font-medium shrink-0">
           <span className="truncate">{lesson.subtitle}</span>
-          {lesson.isCustom && onDeleteCustomLesson && (
-            <button
-              type="button"
-              onClick={() => onDeleteCustomLesson(lesson.id)}
-              className="text-rose-600 hover:text-rose-700 underline whitespace-nowrap shrink-0 min-h-[36px] px-1"
-            >
-              លុបមេរៀននេះ
-            </button>
+          {lesson.isCustom && (
+            <div className="flex items-center gap-2 shrink-0">
+              {onEditCustomLesson && (
+                <button
+                  type="button"
+                  onClick={() => onEditCustomLesson(lesson)}
+                  className="min-h-[36px] px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-stone-800 hover:border-pink-400 hover:text-pink-700 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-pink-600" />
+                  <span>កែសម្រួលមេរៀន</span>
+                </button>
+              )}
+              {onDeleteCustomLesson && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteCustomLesson(lesson.id)}
+                  className="text-rose-600 hover:text-rose-700 underline whitespace-nowrap shrink-0 min-h-[36px] px-1"
+                >
+                  លុបមេរៀននេះ
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -373,8 +447,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
           {/* Textbook Sheet Header */}
           <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-stone-100">
             <button
+              ref={(el) => {
+                tokenRefs.current['__title__'] = el;
+              }}
               type="button"
               onClick={() => {
+                clearPlayback();
                 if (editAudioMode) {
                   onOpenAudioInspector({
                     scope: 'syllable',
@@ -383,16 +461,25 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                   });
                   return;
                 }
+                setActiveToken('title');
                 const titleAudio = getSyllableAudio(lesson.title);
                 if (chimeEnabled && (!voiceEnabled || !titleAudio)) {
                   playSyllableChime(0, true, voiceEnabled);
                 }
                 speakKhmerText(lesson.title, voiceEnabled, 0.85, titleAudio, 'syllable');
+                const t = window.setTimeout(() => {
+                  setActiveToken((prev) => (prev === 'title' ? null : prev));
+                }, voiceEnabled && titleAudio ? 950 : 650);
+                playbackTimersRef.current.push(t);
               }}
-              className="group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2 py-1 -mx-2 transition-transform active:scale-95"
+              className={`group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2.5 py-1.5 -mx-2 transition-all duration-150 ${
+                activeToken === 'title'
+                  ? 'bg-pink-100 ring-2 ring-pink-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
+                  : 'hover:bg-pink-50/60 active:scale-95'
+              }`}
               title="ចុចដើម្បីស្ដាប់ចំណងជើង"
             >
-              <h1 className="font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#E11D74] tracking-wide group-hover:scale-[1.02] transition-transform">
+              <h1 className="font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#E11D74] tracking-wide">
                 {lesson.title}
               </h1>
             </button>
@@ -446,20 +533,25 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                         <div className="flex items-center flex-wrap gap-2 sm:gap-3 min-w-0">
                           {tokens.map((tok, tokIndex) => {
                             const isActive =
-                              activeToken?.rowId === row.id &&
-                              activeToken?.tokenIndex === tokIndex;
+                              activeToken !== null &&
+                              activeToken !== 'title' &&
+                              activeToken.rowId === row.id &&
+                              activeToken.tokenIndex === tokIndex;
 
                             if (tok.type === 'syllable') {
                               return (
                                 <button
                                   key={tok.id}
+                                  ref={(el) => {
+                                    tokenRefs.current[`${row.id}:${tokIndex}`] = el;
+                                  }}
                                   type="button"
                                   onClick={() =>
                                     handleTapSyllable(row.id, tok.text, tokIndex)
                                   }
                                   className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
                                     isActive
-                                      ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                      ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                       : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
                                   }`}
                                   aria-label={`អានព្យាង្គ ${tok.text}`}
@@ -479,13 +571,16 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                             return (
                               <button
                                 key={tok.id}
+                                ref={(el) => {
+                                  tokenRefs.current[`${row.id}:${tokIndex}`] = el;
+                                }}
                                 type="button"
                                 onClick={() =>
                                   handleTapPicture(row.id, tok.pictureId, tokIndex)
                                 }
                                 className={`group flex flex-col items-center justify-center min-w-[96px] sm:min-w-[112px] px-3 py-2 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                                   isActive
-                                    ? 'bg-amber-100 border-amber-400 scale-[1.03] shadow-md animate-gentle-pop'
+                                    ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 -translate-y-1.5 scale-[1.05] shadow-md animate-gentle-pop'
                                     : isRowCompleted
                                     ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
                                     : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'
@@ -552,8 +647,10 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                   visibilityMode === 'shown' ||
                   (visibilityMode === 'peek' && Boolean(revealedRows[row.id]));
                 const isPictureActive =
-                  activeToken?.rowId === row.id &&
-                  activeToken?.tokenIndex === picTokenIdx;
+                  activeToken !== null &&
+                  activeToken !== 'title' &&
+                  activeToken.rowId === row.id &&
+                  activeToken.tokenIndex === picTokenIdx;
 
                 return (
                   <div
@@ -569,19 +666,24 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                         <div className="flex items-center gap-1.5 sm:gap-3">
                           {syllableTokens.map((tok, sylIndex) => {
                             const isHighlighted =
-                              activeToken?.rowId === row.id &&
-                              activeToken?.tokenIndex === sylIndex;
+                              activeToken !== null &&
+                              activeToken !== 'title' &&
+                              activeToken.rowId === row.id &&
+                              activeToken.tokenIndex === sylIndex;
 
                             return (
                               <button
                                 key={tok.id}
+                                ref={(el) => {
+                                  tokenRefs.current[`${row.id}:${sylIndex}`] = el;
+                                }}
                                 type="button"
                                 onClick={() =>
                                   handleTapSyllable(row.id, tok.text, sylIndex)
                                 }
                                 className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
                                   isHighlighted
-                                    ? 'bg-amber-200 text-stone-950 scale-110 shadow-sm animate-gentle-pop'
+                                    ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                     : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
                                 }`}
                                 aria-label={`អានព្យាង្គ ${tok.text}`}
@@ -605,13 +707,16 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
 
                     <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
                       <button
+                        ref={(el) => {
+                          tokenRefs.current[`${row.id}:${picTokenIdx}`] = el;
+                        }}
                         type="button"
                         onClick={() =>
                           handleTapPicture(row.id, row.pictureId, picTokenIdx)
                         }
                         className={`relative group flex-1 sm:flex-initial flex flex-col items-center justify-center min-w-[116px] sm:min-w-[132px] px-4 py-3 sm:py-2.5 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                           isPictureActive
-                            ? 'bg-amber-100 border-amber-400 scale-[1.02] shadow-md animate-gentle-pop'
+                            ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 -translate-y-1.5 scale-[1.04] shadow-md animate-gentle-pop'
                             : isRowCompleted
                             ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
                             : 'bg-stone-50/80 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30'

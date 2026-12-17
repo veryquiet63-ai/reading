@@ -140,6 +140,7 @@ export default function App() {
   const [audioInspectorSeedSyllables, setAudioInspectorSeedSyllables] = useState<
     string[] | undefined
   >(undefined);
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -880,6 +881,7 @@ export default function App() {
   const handleCreateLesson = (newLesson: ReadingLesson) => {
     setCustomLessons((prev) => [...prev, newLesson]);
     setActiveLessonId(newLesson.id);
+    setEditingLessonId(null);
     setMode('read');
     if (user) {
       saveCustomLessonDoc(user.uid, newLesson).catch((err) =>
@@ -888,8 +890,30 @@ export default function App() {
     }
   };
 
+  const handleEditCustomLesson = (lesson: ReadingLesson) => {
+    setEditingLessonId(lesson.id);
+    setMode('create');
+  };
+
+  const handleUpdateLesson = (updatedLesson: ReadingLesson) => {
+    setCustomLessons((prev) =>
+      prev.map((l) => (l.id === updatedLesson.id ? updatedLesson : l))
+    );
+    setActiveLessonId(updatedLesson.id);
+    setEditingLessonId(null);
+    setMode('read');
+    if (user) {
+      saveCustomLessonDoc(user.uid, updatedLesson).catch((err) =>
+        console.error('Update custom lesson error:', err)
+      );
+    }
+  };
+
   const handleDeleteCustomLesson = (lessonId: string) => {
     setCustomLessons((prev) => prev.filter((l) => l.id !== lessonId));
+    if (editingLessonId === lessonId) {
+      setEditingLessonId(null);
+    }
     if (activeLessonId === lessonId) {
       setActiveLessonId(DEFAULT_LESSONS[0].id);
     }
@@ -932,36 +956,42 @@ export default function App() {
       <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 md:sticky md:top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 md:py-3.5 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Logo + Brand Wordmark */}
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setMode('read');
-            }}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
-          >
-            <img
-              src={`${import.meta.env.BASE_URL}icon.svg`}
-              alt=""
-              className="w-8 h-8 rounded-lg shadow-xs shrink-0"
-            />
-            <span className="font-khmer-textbook text-xl sm:text-2xl font-bold text-[#E11D74] tracking-tight">
-              អានសប្បាយ
-            </span>
-          </a>
+              <a
+                href="#top"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setEditingLessonId(null);
+                  setMode('read');
+                }}
+                className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
+              >
+                <img
+                  src={`${import.meta.env.BASE_URL}icon.svg`}
+                  alt=""
+                  className="w-8 h-8 rounded-lg shadow-xs shrink-0"
+                />
+                <span className="font-khmer-textbook text-xl sm:text-2xl font-bold text-[#E11D74] tracking-tight">
+                  អានសប្បាយ
+                </span>
+              </a>
 
-          {/* Zone 2: Tablet & Desktop Single-line Nav Links */}
-          <nav
-            aria-label="ម៉ឺនុយចម្បង"
-            className="hidden md:flex items-center gap-6 lg:gap-8"
-          >
-            {NAV_ITEMS.map((item) => {
-              const isActive = mode === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setMode(item.id)}
+              {/* Zone 2: Tablet & Desktop Single-line Nav Links */}
+              <nav
+                aria-label="ម៉ឺនុយចម្បង"
+                className="hidden md:flex items-center gap-6 lg:gap-8"
+              >
+                {NAV_ITEMS.map((item) => {
+                  const isActive = mode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id !== 'create') {
+                          setEditingLessonId(null);
+                        }
+                        setMode(item.id);
+                      }}
                   className={`text-sm font-semibold py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                     isActive
                       ? 'border-pink-600 text-stone-950'
@@ -1073,6 +1103,7 @@ export default function App() {
             onMarkRowCompleted={handleMarkRowCompleted}
             onResetLessonProgress={handleResetLessonProgress}
             autoPlaySignal={autoPlaySignal}
+            onEditCustomLesson={handleEditCustomLesson}
             onDeleteCustomLesson={handleDeleteCustomLesson}
             onOpenAudioInspector={openAudioInspector}
           />
@@ -1119,7 +1150,11 @@ export default function App() {
             onUpdateVocabItem={handleUpdateVocabItem}
             onDeleteVocabItem={handleDeleteVocabItem}
             onResetBuiltInVocabItem={handleResetBuiltInVocabItem}
+            customLessons={customLessons}
+            editingLesson={customLessons.find((l) => l.id === editingLessonId) || null}
+            onSelectEditingLesson={(lesson) => setEditingLessonId(lesson ? lesson.id : null)}
             onCreateLesson={handleCreateLesson}
+            onUpdateLesson={handleUpdateLesson}
             onOpenAudioInspector={openAudioInspector}
           />
         )}
@@ -1160,10 +1195,15 @@ export default function App() {
             const Icon = item.icon;
             const isActive = mode === item.id;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setMode(item.id)}
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id !== 'create') {
+                      setEditingLessonId(null);
+                    }
+                    setMode(item.id);
+                  }}
                 className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-pink-600 ${
                   isActive ? 'text-pink-600' : 'text-stone-500 hover:text-stone-900'
                 }`}

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   Mic,
@@ -406,6 +408,21 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   const completedCount = visibleRows.filter((r) => completedRowIds.includes(r.id)).length;
   const totalCount = visibleRows.length;
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+  const isLessonCompleted = totalCount > 0 && completedCount >= totalCount;
+  const currentLessonIndex = lessons.findIndex((l) => l.id === lesson.id);
+  const prevLesson = currentLessonIndex > 0 ? lessons[currentLessonIndex - 1] : null;
+  const nextLesson =
+    currentLessonIndex >= 0 && currentLessonIndex < lessons.length - 1
+      ? lessons[currentLessonIndex + 1]
+      : null;
+
+  const handleSwitchLesson = (targetId: string) => {
+    clearPlayback();
+    onSelectLesson(targetId);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -850,6 +867,40 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               })}
             </div>
           )}
+
+          {/* Desktop-only Prev/Next Lesson Footer when finished */}
+          {isLessonCompleted && lessons.length > 1 && (
+            <div className="hidden lg:flex items-center justify-between gap-3 pt-5 mt-4 border-t border-stone-100">
+              <button
+                type="button"
+                disabled={!prevLesson}
+                onClick={() => prevLesson && handleSwitchLesson(prevLesson.id)}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                <span>
+                  មេរៀនមុន{prevLesson ? ` (${prevLesson.title})` : ''}
+                </span>
+              </button>
+
+              <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>អានមេរៀននេះចប់ហើយ!</span>
+              </span>
+
+              <button
+                type="button"
+                disabled={!nextLesson}
+                onClick={() => nextLesson && handleSwitchLesson(nextLesson.id)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-pink-600 text-white text-xs font-semibold hover:bg-pink-700 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span>
+                  មេរៀនបន្ទាប់{nextLesson ? ` (${nextLesson.title})` : ''}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Right Control & Concept Deck: 2-col grid on Tablet (md:), stacked sidebar on Desktop (lg:) */}
@@ -883,6 +934,42 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                 </button>
               )}
             </div>
+
+            {isLessonCompleted && lessons.length > 1 && (
+              <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>រៀនមេរៀននេះចប់ហើយ!</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!prevLesson}
+                    onClick={() => prevLesson && handleSwitchLesson(prevLesson.id)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={prevLesson ? `ទៅមេរៀនមុន៖ ${prevLesson.title}` : 'មិនមានមេរៀនមុន'}
+                  >
+                    <ChevronLeft className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      មេរៀនមុន{prevLesson ? ` · ${prevLesson.title}` : ''}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!nextLesson}
+                    onClick={() => nextLesson && handleSwitchLesson(nextLesson.id)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-pink-600 text-white text-xs font-semibold hover:bg-pink-700 inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={nextLesson ? `ទៅមេរៀនបន្ទាប់៖ ${nextLesson.title}` : 'មិនមានមេរៀនបន្ទាប់'}
+                  >
+                    <span className="truncate">
+                      មេរៀនបន្ទាប់{nextLesson ? ` · ${nextLesson.title}` : ''}
+                    </span>
+                    <ChevronRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Picture-Word Visibility Controls */}

@@ -82,6 +82,7 @@ interface LessonBuilderProps {
   onSelectEditingLesson: (lesson: ReadingLesson | null) => void;
   onCreateLesson: (lesson: ReadingLesson) => void;
   onUpdateLesson: (lesson: ReadingLesson) => void;
+  onDeleteLesson?: (lessonId: string) => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
   pointerConfig: PointerConfig;
   onTogglePointerEnabled: () => void;
@@ -144,6 +145,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   onSelectEditingLesson,
   onCreateLesson,
   onUpdateLesson,
+  onDeleteLesson,
   onOpenAudioInspector,
   pointerConfig,
   onTogglePointerEnabled,
@@ -202,6 +204,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   const [editError, setEditError] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
+  const [confirmDeleteLessonId, setConfirmDeleteLessonId] = useState<string | null>(null);
 
   const [editAudioMode, setEditAudioMode] = useState(false);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
@@ -912,6 +915,18 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
     ]);
     setActiveRowIdx(0);
     setSelectedTokenRef(null);
+    setConfirmDeleteLessonId(null);
+  };
+
+  const handleConfirmDeleteLesson = (lesson: ReadingLesson) => {
+    if (!onDeleteLesson) return;
+    clearPreviewPlayback();
+    onDeleteLesson(lesson.id);
+    setConfirmDeleteLessonId(null);
+    if (editingLesson?.id === lesson.id) {
+      handleStartNewLessonDraft();
+    }
+    setNoticeMsg(`បានលុបមេរៀន «${lesson.title}» រួចរាល់!`);
   };
 
   return (
@@ -976,23 +991,93 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                 </button>
                 {customLessons.map((item) => {
                   const isEditingThisLesson = editingLesson?.id === item.id;
+                  const isConfirmingThis = confirmDeleteLessonId === item.id;
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
-                      onClick={() => onSelectEditingLesson(item)}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-lg border font-khmer-textbook text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
-                        isEditingThisLesson
+                      className={`inline-flex items-center rounded-lg border shrink-0 overflow-hidden transition-colors ${
+                        isConfirmingThis
+                          ? 'border-rose-400 bg-rose-50'
+                          : isEditingThisLesson
                           ? 'bg-pink-600 text-white border-pink-600 shadow-xs'
-                          : 'bg-white text-stone-800 border-stone-200 hover:border-pink-400 hover:text-pink-700'
+                          : 'bg-white text-stone-800 border-stone-200 hover:border-pink-400'
                       }`}
                     >
-                      <Pencil className="w-3 h-3 shrink-0" />
-                      <span>{item.title}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteLessonId(null);
+                          onSelectEditingLesson(item);
+                        }}
+                        className={`min-h-[38px] pl-3 pr-2 py-1.5 font-khmer-textbook text-sm font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+                          isConfirmingThis
+                            ? 'text-rose-900'
+                            : isEditingThisLesson
+                            ? 'text-white'
+                            : 'text-stone-800 hover:text-pink-700'
+                        }`}
+                      >
+                        <Pencil className="w-3 h-3 shrink-0" />
+                        <span>{item.title}</span>
+                      </button>
+                      {onDeleteLesson && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteLessonId((curr) =>
+                              curr === item.id ? null : item.id
+                            );
+                          }}
+                          title={`លុបមេរៀន ${item.title}`}
+                          aria-label={`លុបមេរៀន ${item.title}`}
+                          className={`min-w-[34px] min-h-[38px] px-2 flex items-center justify-center border-l transition-colors ${
+                            isConfirmingThis
+                              ? 'border-rose-300 bg-rose-600 text-white'
+                              : isEditingThisLesson
+                              ? 'border-pink-500 text-pink-100 hover:bg-pink-700 hover:text-white'
+                              : 'border-stone-200 text-stone-400 hover:bg-rose-50 hover:text-rose-600'
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
+
+              {confirmDeleteLessonId &&
+                (() => {
+                  const targetLesson = customLessons.find(
+                    (l) => l.id === confirmDeleteLessonId
+                  );
+                  if (!targetLesson) return null;
+                  return (
+                    <div className="mt-2 pt-2.5 border-t border-rose-200 flex flex-wrap items-center justify-between gap-2 bg-rose-50/90 rounded-lg px-3 py-2">
+                      <span className="text-xs font-semibold text-rose-900">
+                        តើអ្នកពិតជាចង់លុបមេរៀន «{targetLesson.title}» ជាស្ថាពរមែនទេ?
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmDeleteLesson(targetLesson)}
+                          className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>បញ្ជាក់លុប</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteLessonId(null)}
+                          className="min-h-[36px] px-3 py-1 rounded-lg border border-stone-300 bg-white text-stone-700 text-xs font-semibold hover:bg-stone-100"
+                        >
+                          បោះបង់
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
             </div>
           )}
         </div>
@@ -1963,6 +2048,31 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             >
               <PlusCircle className="w-4 h-4" />
               <span>រក្សាទុកជាមេរៀនថ្មី</span>
+            </button>
+          )}
+
+          {editingLesson && onDeleteLesson && (
+            <button
+              type="button"
+              onClick={() => {
+                if (confirmDeleteLessonId === editingLesson.id) {
+                  handleConfirmDeleteLesson(editingLesson);
+                } else {
+                  setConfirmDeleteLessonId(editingLesson.id);
+                }
+              }}
+              className={`w-full sm:w-auto min-h-[46px] px-5 py-3 rounded-xl border text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 ${
+                confirmDeleteLessonId === editingLesson.id
+                  ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+                  : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>
+                {confirmDeleteLessonId === editingLesson.id
+                  ? 'ចុចម្ដងទៀតដើម្បីបញ្ជាក់លុប'
+                  : 'លុបមេរៀននេះ'}
+              </span>
             </button>
           )}
         </div>

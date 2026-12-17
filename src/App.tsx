@@ -1223,6 +1223,7 @@ export default function App() {
             onSelectEditingLesson={(lesson) => setEditingLessonId(lesson ? lesson.id : null)}
             onCreateLesson={handleCreateLesson}
             onUpdateLesson={handleUpdateLesson}
+            onDeleteLesson={handleDeleteCustomLesson}
             onOpenAudioInspector={openAudioInspector}
             pointerConfig={pointerConfig}
             onTogglePointerEnabled={handleTogglePointerEnabled}

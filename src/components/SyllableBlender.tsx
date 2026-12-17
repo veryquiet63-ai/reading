@@ -126,6 +126,7 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     loadSavedTableFourChars
   );
   const [isEditingTable4, setIsEditingTable4] = useState(false);
+  const [isPickingTableVowel, setIsPickingTableVowel] = useState(false);
   const [activeTableSlot, setActiveTableSlot] = useState(0);
   const [pointerTarget, setPointerTarget] = useState<string | null>('table-c-ក');
   const [pulseTarget, setPulseTarget] = useState<string | null>(null);
@@ -253,6 +254,22 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
     setSelectedConsonant(nextFour[0]);
     setVowelSeries(consonantSeriesMap.get(nextFour[0]) ?? 1);
     setPointerTarget(`table-c-${nextFour[0]}`);
+  };
+
+  const handleStepTableVowel = (direction: -1 | 1) => {
+    const currentIdx = Math.max(
+      0,
+      ALL_VOWELS.findIndex((v) => v.char === selectedVowel)
+    );
+    const nextIdx = (currentIdx + direction + ALL_VOWELS.length) % ALL_VOWELS.length;
+    const nextVowel = ALL_VOWELS[nextIdx];
+    lastConsonantTapRef.current = null;
+    playVowel(nextVowel.char, 'table-header-v', false, vowelSeries);
+  };
+
+  const handlePickTableVowel = (vowelChar: string) => {
+    lastConsonantTapRef.current = null;
+    playVowel(vowelChar, 'table-header-v', false, vowelSeries);
   };
 
   const handleSelectSeriesFilter = (nextFilter: SeriesFilter) => {
@@ -1007,7 +1024,13 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
                   <button
                     type="button"
                     aria-expanded={isEditingTable4}
-                    onClick={() => setIsEditingTable4((prev) => !prev)}
+                    onClick={() => {
+                      setIsEditingTable4((prev) => {
+                        const next = !prev;
+                        if (next) setIsPickingTableVowel(false);
+                        return next;
+                      });
+                    }}
                     className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                       isEditingTable4
                         ? 'bg-stone-900 text-white border-stone-900'
@@ -1019,6 +1042,129 @@ export const SyllableBlender: React.FC<SyllableBlenderProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Quick Vowel Selector inside the 4-letter Table Box */}
+              <div className="pt-2.5 border-t border-stone-200/80 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-stone-700">ស្រៈ៖</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPickingTableVowel((prev) => {
+                        const next = !prev;
+                        if (next) setIsEditingTable4(false);
+                        return next;
+                      });
+                    }}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg border inline-flex items-center gap-1.5 transition-colors ${
+                      isPickingTableVowel
+                        ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                        : 'bg-white text-[#7E22CE] border-purple-200 hover:border-purple-400'
+                    }`}
+                    title="ចុចដើម្បីជ្រើសស្រៈផ្សេងទៀត"
+                  >
+                    <span className="font-khmer-textbook text-lg font-bold leading-none">
+                      {`◌${selectedVowel}`}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        isPickingTableVowel ? 'text-purple-100' : 'text-purple-700'
+                      }`}
+                    >
+                      ({activeVowelSpoken})
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleStepTableVowel(-1)}
+                    className="min-h-[34px] px-2 py-1 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-700 hover:border-purple-400 hover:text-purple-700 inline-flex items-center gap-0.5 whitespace-nowrap"
+                    title="ស្រៈមុន"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>ស្រៈមុន</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStepTableVowel(1)}
+                    className="min-h-[34px] px-2 py-1 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-700 hover:border-purple-400 hover:text-purple-700 inline-flex items-center gap-0.5 whitespace-nowrap"
+                    title="ស្រៈបន្ទាប់"
+                  >
+                    <span>ស្រៈបន្ទាប់</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={isPickingTableVowel}
+                    onClick={() => {
+                      setIsPickingTableVowel((prev) => {
+                        const next = !prev;
+                        if (next) setIsEditingTable4(false);
+                        return next;
+                      });
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      isPickingTableVowel
+                        ? 'bg-purple-700 text-white border-purple-700'
+                        : 'bg-white text-purple-700 border-purple-200 hover:border-purple-400'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{isPickingTableVowel ? 'រួចរាល់' : 'ជ្រើសស្រៈ'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {isPickingTableVowel && (
+                <div className="pt-2.5 border-t border-stone-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-stone-600">
+                      ជ្រើសរើសស្រៈនិស្ស័យ ({ALL_VOWELS.length}) សម្រាប់តារាងនេះ៖
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsPickingTableVowel(false)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>បិទ</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-5 sm:grid-cols-8 gap-1.5">
+                    {ALL_VOWELS.map((v) => {
+                      const active = v.char === selectedVowel;
+                      const spokenGuide =
+                        vowelSeries === 2 ? v.series2Spoken : v.series1Spoken;
+                      return (
+                        <button
+                          key={v.char}
+                          type="button"
+                          onClick={() => handlePickTableVowel(v.char)}
+                          className={`min-h-[44px] py-1 px-1 rounded-lg border flex flex-col items-center justify-center transition-colors ${
+                            active
+                              ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                              : 'bg-white text-[#7E22CE] border-stone-200 hover:border-purple-400'
+                          }`}
+                          title={`${v.name} · ${spokenGuide}`}
+                        >
+                          <span className="font-khmer-textbook text-lg font-bold leading-none">
+                            {v.displaySample}
+                          </span>
+                          <span
+                            className={`mt-0.5 text-[9px] font-semibold leading-none ${
+                              active ? 'text-purple-100' : 'text-stone-500'
+                            }`}
+                          >
+                            {spokenGuide}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {isEditingTable4 && (
                 <div className="pt-2.5 border-t border-stone-200 space-y-2.5">

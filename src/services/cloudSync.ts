@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -67,8 +68,19 @@ function mapAccessRequest(id: string, data: Record<string, unknown>): AccessRequ
 
 export async function fetchMyAccessRequest(uid: string): Promise<AccessRequest | null> {
   const path = `accessRequests/${uid}`;
+  const docRef = doc(db, 'accessRequests', uid);
   try {
-    const snap = await getDoc(doc(db, 'accessRequests', uid));
+    let snap;
+    try {
+      snap = await getDocFromServer(docRef);
+    } catch (serverErr) {
+      const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+      if (msg.includes('offline') || msg.includes('Failed to get document because the client is offline')) {
+        snap = await getDoc(docRef);
+      } else {
+        throw serverErr;
+      }
+    }
     if (!snap.exists()) return null;
     return mapAccessRequest(snap.id, snap.data() as Record<string, unknown>);
   } catch (error) {
@@ -78,7 +90,8 @@ export async function fetchMyAccessRequest(uid: string): Promise<AccessRequest |
 
 export async function submitOrUpdateAccessRequest(
   user: User,
-  note: string
+  note: string,
+  knownExisting?: AccessRequest | null
 ): Promise<AccessRequest> {
   const path = `accessRequests/${user.uid}`;
   const docRef = doc(db, 'accessRequests', user.uid);
@@ -88,9 +101,15 @@ export async function submitOrUpdateAccessRequest(
   const cleanEmail = (user.email || '').slice(0, 200);
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
-      const current = mapAccessRequest(existing.id, existing.data() as Record<string, unknown>);
+    let current: AccessRequest | null = knownExisting === undefined ? null : knownExisting;
+    if (knownExisting === undefined) {
+      const existing = await getDoc(docRef);
+      current = existing.exists()
+        ? mapAccessRequest(existing.id, existing.data() as Record<string, unknown>)
+        : null;
+    }
+
+    if (current) {
       if (current.status === 'approved') {
         return current;
       }
@@ -204,14 +223,32 @@ export async function ensureAndLoadCloudUser(
   const uid = user.uid;
   const userPath = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
+  const lessonsPath = `users/${uid}/customLessons`;
+  const vocabPath = `users/${uid}/customVocab`;
+  const audioPath = `users/${uid}/customAudio`;
 
   let completedRowIds = clampStringList(localFallback.completedRowIds, 500);
   let hiddenVocabIds = clampStringList(localFallback.hiddenVocabIds, 100);
   let totalStars = clampStars(localFallback.totalStars);
 
-  try {
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) {
+  // Run all 4 initial Firestore reads concurrently instead of serially
+  const [userSnap, lessonsSnap, vocabSnap, audioSnap] = await Promise.all([
+    getDoc(userRef).catch((error) => handleFirestoreError(error, OperationType.GET, userPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'customLessons'), where('ownerId', '==', uid), limit(50))
+    ).catch((error) => handleFirestoreError(error, OperationType.LIST, lessonsPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'customVocab'), where('ownerId', '==', uid), limit(100))
+    ).catch((error) => handleFirestoreError(error, OperationType.LIST, vocabPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'customAudio'), where('ownerId', '==', uid), limit(1000))
+    ).catch((error) => handleFirestoreError(error, OperationType.LIST, audioPath)),
+  ]);
+
+  const parallelWrites: Promise<unknown>[] = [];
+
+  if (!userSnap.exists()) {
+    try {
       await setDoc(userRef, {
         uid,
         displayName: (user.displayName || '').slice(0, 100),
@@ -223,66 +260,47 @@ export async function ensureAndLoadCloudUser(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
-      const data = snap.data();
-      const cloudRows = Array.isArray(data.completedRowIds)
-        ? (data.completedRowIds as string[])
-        : [];
-      const cloudHidden = Array.isArray(data.hiddenVocabIds)
-        ? (data.hiddenVocabIds as string[])
-        : [];
-      const cloudStars = typeof data.totalStars === 'number' ? data.totalStars : 0;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+  } else {
+    const data = userSnap.data();
+    const cloudRows = Array.isArray(data.completedRowIds)
+      ? (data.completedRowIds as string[])
+      : [];
+    const cloudHidden = Array.isArray(data.hiddenVocabIds)
+      ? (data.hiddenVocabIds as string[])
+      : [];
+    const cloudStars = typeof data.totalStars === 'number' ? data.totalStars : 0;
 
-      completedRowIds = clampStringList([...cloudRows, ...completedRowIds], 500);
-      hiddenVocabIds = clampStringList([...cloudHidden, ...localFallback.hiddenVocabIds], 100);
-      totalStars = clampStars(Math.max(cloudStars, totalStars));
+    completedRowIds = clampStringList([...cloudRows, ...completedRowIds], 500);
+    hiddenVocabIds = clampStringList([...cloudHidden, ...localFallback.hiddenVocabIds], 100);
+    totalStars = clampStars(Math.max(cloudStars, totalStars));
 
-      if (hiddenVocabIds.length > cloudHidden.length) {
-        await updateDoc(userRef, {
+    if (hiddenVocabIds.length > cloudHidden.length) {
+      parallelWrites.push(
+        updateDoc(userRef, {
           hiddenVocabIds,
           updatedAt: serverTimestamp(),
-        });
-      }
+        }).catch((error) => handleFirestoreError(error, OperationType.UPDATE, userPath))
+      );
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  // Load customLessons subcollection (bounded query with ownerId filter)
-  const lessonsPath = `users/${uid}/customLessons`;
-  let cloudLessons: ReadingLesson[] = [];
-  try {
-    const q = query(
-      collection(db, 'users', uid, 'customLessons'),
-      where('ownerId', '==', uid),
-      limit(50)
-    );
-    const snap = await getDocs(q);
-    cloudLessons = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        title: String(data.title || ''),
-        subtitle: String(data.subtitle || ''),
-        isCustom: true,
-        rows: Array.isArray(data.rows) ? data.rows : [],
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, lessonsPath);
-  }
+  const cloudLessons: ReadingLesson[] = lessonsSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      title: String(data.title || ''),
+      subtitle: String(data.subtitle || ''),
+      isCustom: true,
+      rows: Array.isArray(data.rows) ? data.rows : [],
+    };
+  });
 
-  // Load customVocab subcollection (bounded query with ownerId filter)
-  const vocabPath = `users/${uid}/customVocab`;
-  let cloudVocab: VocabItem[] = [];
-  try {
-    const q = query(
-      collection(db, 'users', uid, 'customVocab'),
-      where('ownerId', '==', uid),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    cloudVocab = snap.docs.map((d) => {
+  const hiddenSet = new Set(hiddenVocabIds);
+  const cloudVocab: VocabItem[] = vocabSnap.docs
+    .map((d) => {
       const data = d.data();
       return {
         id: d.id,
@@ -298,64 +316,50 @@ export async function ensureAndLoadCloudUser(
             ? data.audioDataUrl
             : undefined,
       };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, vocabPath);
-  }
+    })
+    .filter((v) => !hiddenSet.has(v.id));
 
-  // Load customAudio subcollection (bounded query with ownerId filter)
-  const audioPath = `users/${uid}/customAudio`;
-  let cloudAudio: CustomAudioItem[] = [];
-  try {
-    const q = query(
-      collection(db, 'users', uid, 'customAudio'),
-      where('ownerId', '==', uid),
-      limit(1000)
-    );
-    const snap = await getDocs(q);
-    cloudAudio = snap.docs
-      .map((d) => {
-        const data = d.data();
-        const kind: CustomAudioKind =
-          data.kind === 'consonant' || data.kind === 'vowel' ? data.kind : 'syllable';
-        return {
-          id: d.id,
-          kind,
-          text: String(data.text || ''),
-          audioDataUrl: String(data.audioDataUrl || ''),
-        };
-      })
-      .filter((item) => item.text.length > 0 && item.audioDataUrl.length > 0);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, audioPath);
-  }
+  const cloudAudio: CustomAudioItem[] = audioSnap.docs
+    .map((d) => {
+      const data = d.data();
+      const kind: CustomAudioKind =
+        data.kind === 'consonant' || data.kind === 'vowel' ? data.kind : 'syllable';
+      return {
+        id: d.id,
+        kind,
+        text: String(data.text || ''),
+        audioDataUrl: String(data.audioDataUrl || ''),
+      };
+    })
+    .filter((item) => item.text.length > 0 && item.audioDataUrl.length > 0);
 
-  // Merge any local-only custom lessons/vocab/audio created before signing in
+  // Merge any local-only custom lessons/vocab/audio in parallel without extra getDoc checks
   const cloudLessonIds = new Set(cloudLessons.map((l) => l.id));
-  for (const localLesson of localFallback.customLessons) {
+  localFallback.customLessons.forEach((localLesson) => {
     if (!cloudLessonIds.has(localLesson.id)) {
-      await saveCustomLessonDoc(uid, localLesson);
       cloudLessons.push(localLesson);
+      parallelWrites.push(saveCustomLessonDoc(uid, localLesson, { knownNew: true }));
     }
-  }
-
-  const hiddenSet = new Set(hiddenVocabIds);
-  cloudVocab = cloudVocab.filter((v) => !hiddenSet.has(v.id));
+  });
 
   const cloudVocabIds = new Set(cloudVocab.map((v) => v.id));
-  for (const localVocab of localFallback.customVocab) {
+  localFallback.customVocab.forEach((localVocab) => {
     if (!hiddenSet.has(localVocab.id) && !cloudVocabIds.has(localVocab.id)) {
-      await saveCustomVocabDoc(uid, localVocab);
       cloudVocab.push(localVocab);
+      parallelWrites.push(saveCustomVocabDoc(uid, localVocab, { knownNew: true }));
     }
-  }
+  });
 
   const cloudAudioIds = new Set(cloudAudio.map((a) => a.id));
-  for (const localAudio of localFallback.customAudio) {
+  localFallback.customAudio.forEach((localAudio) => {
     if (!cloudAudioIds.has(localAudio.id)) {
-      await saveCustomAudioDoc(uid, localAudio);
       cloudAudio.push(localAudio);
+      parallelWrites.push(saveCustomAudioDoc(uid, localAudio, { knownNew: true }));
     }
+  });
+
+  if (parallelWrites.length > 0) {
+    await Promise.all(parallelWrites);
   }
 
   return {
@@ -392,7 +396,8 @@ export async function saveUserProgressDoc(
 
 export async function saveCustomLessonDoc(
   uid: string,
-  lesson: ReadingLesson
+  lesson: ReadingLesson,
+  options?: { knownNew?: boolean }
 ): Promise<void> {
   const path = `users/${uid}/customLessons/${lesson.id}`;
   const docRef = doc(db, 'users', uid, 'customLessons', lesson.id);
@@ -403,8 +408,8 @@ export async function saveCustomLessonDoc(
   }));
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = options?.knownNew ? null : await getDoc(docRef);
+    if (existing?.exists()) {
       await updateDoc(docRef, {
         title: lesson.title.slice(0, 80),
         subtitle: lesson.subtitle.slice(0, 160),
@@ -440,7 +445,8 @@ export async function deleteCustomLessonDoc(
 
 export async function saveCustomVocabDoc(
   uid: string,
-  item: VocabItem
+  item: VocabItem,
+  options?: { knownNew?: boolean }
 ): Promise<void> {
   const path = `users/${uid}/customVocab/${item.id}`;
   const docRef = doc(db, 'users', uid, 'customVocab', item.id);
@@ -453,8 +459,8 @@ export async function saveCustomVocabDoc(
   };
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = options?.knownNew ? null : await getDoc(docRef);
+    if (existing?.exists()) {
       await updateDoc(docRef, {
         ...payload,
         updatedAt: serverTimestamp(),
@@ -486,7 +492,8 @@ export async function deleteCustomVocabDoc(
 
 export async function saveCustomAudioDoc(
   uid: string,
-  item: CustomAudioItem
+  item: CustomAudioItem,
+  options?: { knownNew?: boolean }
 ): Promise<void> {
   const path = `users/${uid}/customAudio/${item.id}`;
   const docRef = doc(db, 'users', uid, 'customAudio', item.id);
@@ -497,8 +504,8 @@ export async function saveCustomAudioDoc(
   };
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = options?.knownNew ? null : await getDoc(docRef);
+    if (existing?.exists()) {
       await updateDoc(docRef, {
         ...payload,
         updatedAt: serverTimestamp(),

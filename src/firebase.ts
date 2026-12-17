@@ -7,14 +7,42 @@ import {
   signInWithRedirect,
   signOut,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+const REDIRECT_PENDING_KEY = 'aan_sabay_google_redirect_pending_v1';
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreClient() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
+
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+const googleSelectAccountProvider = new GoogleAuthProvider();
+googleSelectAccountProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -97,14 +125,35 @@ export function isStandalonePWA(): boolean {
   }
 }
 
-export async function signInWithGoogle() {
-  // In standalone PWA (top-level), redirect is more reliable than popup on mobile OS
-  if (!isEmbeddedIframe() && isStandalonePWA()) {
-    return signInWithRedirect(auth, googleProvider);
-  }
-
+function markRedirectPending(): void {
   try {
-    return await signInWithPopup(auth, googleProvider);
+    sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function consumeRedirectPending(): boolean {
+  try {
+    const pending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+    if (pending) {
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    }
+    return pending;
+  } catch {
+    return false;
+  }
+}
+
+export async function signInWithGoogle(options?: { forceSelectAccount?: boolean }) {
+  const provider = options?.forceSelectAccount
+    ? googleSelectAccountProvider
+    : googleProvider;
+
+  // Prefer signInWithPopup everywhere (including Android WebAPK/PWA) so login
+  // completes in-memory without a full-page OAuth redirect & cold reload.
+  try {
+    return await signInWithPopup(auth, provider);
   } catch (error) {
     const code = (error as { code?: string })?.code;
     const shouldFallbackToRedirect =
@@ -114,17 +163,25 @@ export async function signInWithGoogle() {
         code === 'auth/web-storage-unsupported');
 
     if (shouldFallbackToRedirect) {
-      return signInWithRedirect(auth, googleProvider);
+      markRedirectPending();
+      return signInWithRedirect(auth, provider);
     }
     throw error;
   }
 }
 
-export async function signInWithGoogleRedirect() {
-  return signInWithRedirect(auth, googleProvider);
+export async function signInWithGoogleRedirect(options?: { forceSelectAccount?: boolean }) {
+  const provider = options?.forceSelectAccount
+    ? googleSelectAccountProvider
+    : googleProvider;
+  markRedirectPending();
+  return signInWithRedirect(auth, provider);
 }
 
 export async function checkGoogleRedirectResult() {
+  if (!consumeRedirectPending()) {
+    return null;
+  }
   return getRedirectResult(auth);
 }
 

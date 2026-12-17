@@ -223,6 +223,8 @@ export default function App() {
   };
 
   const lastSavedProgressSignature = useRef<string>('');
+  const authEpochRef = useRef<number>(0);
+  const preferAccountSelectRef = useRef<boolean>(false);
   const pendingNoteRef = useRef<string>(
     (() => {
       try {
@@ -275,11 +277,12 @@ export default function App() {
     return `ការចូលគណនី Google មិនបានសម្រេចទេ (${code || 'unknown'})។ សូមសាកល្បងបើកក្នុង Chrome / Safari ពេញ។`;
   };
 
-  const loadCloudBundleForUser = async (targetUser: User) => {
+  const loadCloudBundleForUser = async (targetUser: User, epoch?: number) => {
     const bundle = await ensureAndLoadCloudUser(targetUser, latestLocalRef.current);
-    setCompletedRowIds(bundle.completedRowIds);
-    setHiddenVocabIds(bundle.hiddenVocabIds);
-    setTotalStars(bundle.totalStars);
+    if (epoch !== undefined && authEpochRef.current !== epoch) return;
+    setCompletedRowIds((prev) => Array.from(new Set([...prev, ...bundle.completedRowIds])));
+    setHiddenVocabIds((prev) => Array.from(new Set([...prev, ...bundle.hiddenVocabIds])));
+    setTotalStars((prev) => Math.max(prev, bundle.totalStars));
     setCustomLessons(bundle.customLessons);
     setCustomVocab(bundle.customVocab);
     setCustomAudio(bundle.customAudio);
@@ -301,6 +304,7 @@ export default function App() {
     });
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      const epoch = ++authEpochRef.current;
       setUser(nextUser);
       setAuthReady(true);
 
@@ -318,18 +322,21 @@ export default function App() {
         clearPendingRequestStorage();
         setCheckingAccess(false);
         setAccessRequest(null);
-        try {
-          await loadCloudBundleForUser(nextUser);
-        } catch (err) {
+        // Load user bundle and admin requests concurrently in the background
+        void loadCloudBundleForUser(nextUser, epoch).catch((err) => {
+          if (authEpochRef.current !== epoch) return;
           console.error('Cloud load error:', err);
           setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
-        }
-        try {
-          const allRequests = await listAllAccessRequests();
-          setAdminRequests(allRequests);
-        } catch (err) {
-          console.error('Admin requests load error:', err);
-        }
+        });
+        void listAllAccessRequests()
+          .then((allRequests) => {
+            if (authEpochRef.current === epoch) {
+              setAdminRequests(allRequests);
+            }
+          })
+          .catch((err) => {
+            console.error('Admin requests load error:', err);
+          });
         return;
       }
 
@@ -337,17 +344,29 @@ export default function App() {
       setIsCloudLoaded(false);
       try {
         const myReq = await fetchMyAccessRequest(nextUser.uid);
+        if (authEpochRef.current !== epoch) return;
+
         if (myReq?.status === 'approved') {
           clearPendingRequestStorage();
           setAccessRequest(myReq);
-          await loadCloudBundleForUser(nextUser);
-        } else if (!myReq || autoSubmitOnSignInRef.current) {
+          // Unblock app entry immediately; sync cloud lessons/vocab/audio in background
+          setCheckingAccess(false);
+          void loadCloudBundleForUser(nextUser, epoch).catch((err) => {
+            if (authEpochRef.current !== epoch) return;
+            console.error('Cloud load error:', err);
+            setAuthMessage('មិនអាចទាញទិន្នន័យពីគណនី Google បានទេ។');
+          });
+          return;
+        }
+
+        if (!myReq || autoSubmitOnSignInRef.current) {
           const noteToSend =
             (autoSubmitOnSignInRef.current ? pendingNoteRef.current : '') ||
             myReq?.note ||
             pendingNoteRef.current ||
             DEFAULT_REQUEST_MESSAGE;
-          const submitted = await submitOrUpdateAccessRequest(nextUser, noteToSend);
+          const submitted = await submitOrUpdateAccessRequest(nextUser, noteToSend, myReq);
+          if (authEpochRef.current !== epoch) return;
           clearPendingRequestStorage();
           setAccessRequest(submitted);
           setAuthMessage('');
@@ -356,11 +375,14 @@ export default function App() {
           setAuthMessage('');
         }
       } catch (err) {
+        if (authEpochRef.current !== epoch) return;
         clearPendingRequestStorage();
         console.error('Access check error:', err);
         setAuthMessage('មិនអាចផ្ញើ ឬពិនិត្យសិទ្ធិស្នើសុំបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត រួចសាកល្បងម្ដងទៀត។');
       } finally {
-        setCheckingAccess(false);
+        if (authEpochRef.current === epoch) {
+          setCheckingAccess(false);
+        }
       }
     });
     return unsubscribe;
@@ -527,11 +549,13 @@ export default function App() {
   const handleGoogleSignIn = async (useRedirect = false) => {
     setAuthBusy(true);
     setAuthMessage('');
+    const forceSelectAccount = preferAccountSelectRef.current;
+    preferAccountSelectRef.current = false;
     try {
       if (useRedirect) {
-        await signInWithGoogleRedirect();
+        await signInWithGoogleRedirect({ forceSelectAccount });
       } else {
-        await signInWithGoogle();
+        await signInWithGoogle({ forceSelectAccount });
       }
     } catch (error) {
       clearPendingRequestStorage();
@@ -557,6 +581,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     setAuthBusy(true);
+    preferAccountSelectRef.current = true;
     try {
       await signOutUser();
     } finally {
@@ -569,10 +594,12 @@ export default function App() {
     setAccessBusy(true);
     setAuthMessage('');
     try {
-      const updated = await submitOrUpdateAccessRequest(user, note);
+      const updated = await submitOrUpdateAccessRequest(user, note, accessRequest);
       setAccessRequest(updated);
       if (updated.status === 'approved') {
-        await loadCloudBundleForUser(user);
+        void loadCloudBundleForUser(user).catch((err) => {
+          console.error('Cloud load error:', err);
+        });
       }
     } catch (err) {
       console.error('Submit access request error:', err);
@@ -590,7 +617,9 @@ export default function App() {
       const latest = await fetchMyAccessRequest(user.uid);
       setAccessRequest(latest);
       if (latest?.status === 'approved') {
-        await loadCloudBundleForUser(user);
+        void loadCloudBundleForUser(user).catch((err) => {
+          console.error('Cloud load error:', err);
+        });
       }
     } catch (err) {
       console.error('Refresh access error:', err);

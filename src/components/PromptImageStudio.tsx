@@ -64,6 +64,10 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
   // Export Prompt State
   const [promptStyle, setPromptStyle] = useState<PromptStyleId>('realistic_photo');
   const [promptFormat, setPromptFormat] = useState<'itemized' | 'grid'>('itemized');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
+    PROMPT_PRESET_PACKS[1].id
+  );
+  const [presetApplyMode, setPresetApplyMode] = useState<'replace' | 'append'>('replace');
   const [wordsInput, setWordsInput] = useState<string>(() =>
     serializeWordLines(PROMPT_PRESET_PACKS[1].entries)
   );
@@ -390,21 +394,92 @@ export const PromptImageStudio: React.FC<PromptImageStudioProps> = ({
           </div>
 
           {/* Quick Word Presets */}
-          <div className="space-y-2">
-            <span className="block text-xs font-bold text-stone-700">
-              បញ្ចូលបញ្ជីពាក្យគំរូរហ័ស
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {PROMPT_PRESET_PACKS.map((pack) => (
-                <button
-                  key={pack.id}
-                  type="button"
-                  onClick={() => setWordsInput(serializeWordLines(pack.entries))}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-xs font-semibold text-stone-700 hover:border-pink-400 hover:text-pink-700 transition-colors whitespace-nowrap"
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-stone-700">
+                បញ្ចូលបញ្ជីពាក្យគំរូរហ័ស ({PROMPT_PRESET_PACKS.length} ប្រធានបទ)
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="inline-flex p-0.5 rounded-lg bg-white border border-stone-200"
+                  role="group"
+                  aria-label="របៀបបញ្ចូលពាក្យគំរូ"
                 >
-                  {pack.label}
-                </button>
-              ))}
+                  <button
+                    type="button"
+                    onClick={() => setPresetApplyMode('replace')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      presetApplyMode === 'replace'
+                        ? 'bg-stone-900 text-white'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    ជំនួសបញ្ជី
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresetApplyMode('append')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      presetApplyMode === 'append'
+                        ? 'bg-pink-600 text-white'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    + បន្ថែមចូល
+                  </button>
+                </div>
+
+                {wordsInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWordsInput('');
+                      setSelectedPresetId(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-[11px] font-semibold text-stone-600 hover:text-rose-600 hover:border-rose-300 transition-colors whitespace-nowrap"
+                  >
+                    សម្អាត
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {PROMPT_PRESET_PACKS.map((pack) => {
+                const isSelected = selectedPresetId === pack.id;
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPresetId(pack.id);
+                      if (presetApplyMode === 'replace' || !wordsInput.trim()) {
+                        setWordsInput(serializeWordLines(pack.entries));
+                        return;
+                      }
+                      const existingWords = new Set(
+                        parseWordLines(wordsInput).map((e) => e.word.trim())
+                      );
+                      const additions = pack.entries.filter(
+                        (e) => !existingWords.has(e.word.trim())
+                      );
+                      if (additions.length > 0) {
+                        setWordsInput(
+                          `${wordsInput.trimEnd()}\n${serializeWordLines(additions)}`
+                        );
+                      }
+                    }}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-pink-50 border-pink-500 text-pink-700 shadow-xs'
+                        : 'bg-white border-stone-200 text-stone-700 hover:border-pink-400 hover:text-pink-700'
+                    }`}
+                  >
+                    {pack.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

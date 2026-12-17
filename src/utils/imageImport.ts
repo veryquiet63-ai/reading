@@ -91,7 +91,14 @@ const HINT_STOP_WORDS = new Set([
 
 const PACK_CATEGORY_HINTS: Record<string, VocabCategory> = {
   animals: 'សត្វ',
-  everyday: 'វត្ថុ',
+  wild_animals: 'សត្វ',
+  school: 'វត្ថុ',
+  home_items: 'វត្ថុ',
+  vehicles: 'វត្ថុ',
+  clothes: 'វត្ថុ',
+  toys_music: 'វត្ថុ',
+  nature: 'ផ្សេងៗ',
+  body_parts: 'ផ្សេងៗ',
 };
 
 const WORD_CATEGORY_OVERRIDES: Record<string, VocabCategory> = {
@@ -99,18 +106,22 @@ const WORD_CATEGORY_OVERRIDES: Record<string, VocabCategory> = {
   ឪឡឹក: 'ផ្លែឈើ',
   ម្នាស់: 'ផ្លែឈើ',
   ក្រូច: 'ផ្លែឈើ',
+  ទំពាំងបាយជូរ: 'ផ្លែឈើ',
+  ស្ត្រប៊ែរី: 'ផ្លែឈើ',
   ការ៉ុត: 'បន្លែ',
   ប៉េងប៉ោះ: 'បន្លែ',
   ល្ពៅ: 'បន្លែ',
   ត្រសក់: 'បន្លែ',
-  សៀវភៅ: 'វត្ថុ',
-  ខ្មៅដៃ: 'វត្ថុ',
-  កាបូប: 'វត្ថុ',
-  បាល់: 'វត្ថុ',
-  ឡាន: 'វត្ថុ',
-  កង់: 'វត្ថុ',
-  ផ្ទះ: 'វត្ថុ',
-  ឆ័ត្រ: 'វត្ថុ',
+  បបរ: 'អាហារ',
+  គុយទាវ: 'អាហារ',
+  នំបញ្ចុក: 'អាហារ',
+  សម្ល: 'ម្ហូប',
+  សាច់គោ: 'ម្ហូប',
+  នំខេក: 'អាហារ',
+  ការ៉េម: 'អាហារ',
+  ទឹកសុទ្ធ: 'អាហារ',
+  ទឹកក្រូច: 'អាហារ',
+  ទឹកអំពៅ: 'អាហារ',
 };
 
 export function containsKhmerText(text: string): boolean {

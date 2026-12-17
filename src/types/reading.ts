@@ -87,6 +87,7 @@ export interface AudioInspectorLaunch {
   scope?: AudioInspectorScope;
   focusKey?: string;
   syllableVowelFilter?: string;
+  seedSyllables?: string[];
 }
 
 export interface CustomAudioItem {

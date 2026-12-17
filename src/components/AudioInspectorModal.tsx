@@ -37,6 +37,7 @@ interface AudioInspectorModalProps {
   initialScope?: InspectorScope;
   initialFocusKey?: string;
   initialSyllableVowelFilter?: string;
+  initialSeedSyllables?: string[];
   lessons: ReadingLesson[];
   vocabList: VocabItem[];
   customAudioMap: Record<string, CustomAudioItem>;
@@ -71,6 +72,7 @@ export const AudioInspectorModal: React.FC<AudioInspectorModalProps> = ({
   initialScope = 'all',
   initialFocusKey,
   initialSyllableVowelFilter,
+  initialSeedSyllables,
   lessons,
   vocabList,
   customAudioMap,
@@ -103,11 +105,21 @@ export const AudioInspectorModal: React.FC<AudioInspectorModalProps> = ({
       setSearchQuery('');
       setExpandedKey(initialFocusKey || null);
       setVisibleLimit(PAGE_STEP);
+      if (initialSeedSyllables && initialSeedSyllables.length > 0) {
+        setExtraSyllables((prev) => {
+          const next = new Set(prev);
+          initialSeedSyllables.forEach((s) => {
+            const clean = s.trim();
+            if (clean) next.add(clean);
+          });
+          return Array.from(next);
+        });
+      }
     } else {
       stopSpeaking();
       setPlayingKey(null);
     }
-  }, [isOpen, initialScope, initialFocusKey, initialSyllableVowelFilter]);
+  }, [isOpen, initialScope, initialFocusKey, initialSyllableVowelFilter, initialSeedSyllables]);
 
   const allEntries = useMemo<UnifiedAudioEntry[]>(() => {
     const entries: UnifiedAudioEntry[] = [];

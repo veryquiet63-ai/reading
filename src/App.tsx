@@ -39,7 +39,6 @@ import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
 import { AudioInspectorModal } from './components/AudioInspectorModal';
 import {
-  isChimeModeEnabled,
   startBackgroundMusic,
   stopBackgroundMusic,
   toCustomAudioId,
@@ -136,6 +135,9 @@ export default function App() {
   );
   const [audioInspectorVowelFilter, setAudioInspectorVowelFilter] = useState<
     string | undefined
+  >(undefined);
+  const [audioInspectorSeedSyllables, setAudioInspectorSeedSyllables] = useState<
+    string[] | undefined
   >(undefined);
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
@@ -776,10 +778,12 @@ export default function App() {
       setAudioInspectorScope(target);
       setAudioInspectorFocusKey(undefined);
       setAudioInspectorVowelFilter(undefined);
+      setAudioInspectorSeedSyllables(undefined);
     } else {
       setAudioInspectorScope(target.scope || 'all');
       setAudioInspectorFocusKey(target.focusKey);
       setAudioInspectorVowelFilter(target.syllableVowelFilter);
+      setAudioInspectorSeedSyllables(target.seedSyllables);
     }
     setAudioInspectorOpen(true);
   };
@@ -1057,9 +1061,13 @@ export default function App() {
 
         {mode === 'create' && (
           <LessonBuilder
-            soundEnabled={isChimeModeEnabled(audioMode)}
+            audioMode={audioMode}
+            onChangeAudioMode={setAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={handleToggleBgMusic}
             vocabList={vocabList}
             vocabMap={vocabMap}
+            customAudioMap={customAudioMap}
             builtInIds={BUILT_IN_ID_SET}
             hasModifiedDefaults={hasModifiedOrHiddenDefaults}
             onImportVocabItems={handleImportVocabItems}
@@ -1145,6 +1153,7 @@ export default function App() {
         initialScope={audioInspectorScope}
         initialFocusKey={audioInspectorFocusKey}
         initialSyllableVowelFilter={audioInspectorVowelFilter}
+        initialSeedSyllables={audioInspectorSeedSyllables}
         lessons={allLessons}
         vocabList={vocabList}
         customAudioMap={customAudioMap}

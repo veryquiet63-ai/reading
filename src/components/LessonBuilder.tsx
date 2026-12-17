@@ -1,10 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ImagePlus,
+  Mic,
   Pencil,
+  Play,
   PlusCircle,
   RotateCcw,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -14,21 +17,37 @@ import {
 import {
   AudioInspectorLaunch,
   AudioInspectorScope,
+  AudioMode,
+  CustomAudioItem,
   PictureId,
   ReadingLesson,
   VocabCategory,
   VocabItem,
 } from '../types/reading';
-import { playSuccessFanfare } from '../utils/audio';
+import {
+  isChimeModeEnabled,
+  isVoiceModeEnabled,
+  playRevealChime,
+  playSuccessFanfare,
+  playSyllableChime,
+  speakKhmerText,
+  stopSpeaking,
+  toCustomAudioId,
+} from '../utils/audio';
+import { AudioModeControl } from './AudioModeControl';
 import { compressImageToDataUrl } from '../utils/imageImport';
 import { PictureIllustration } from './PictureIllustration';
 import { PromptImageStudio } from './PromptImageStudio';
 import { VoiceRecorderControl } from './VoiceRecorderControl';
 
 interface LessonBuilderProps {
-  soundEnabled: boolean;
+  audioMode: AudioMode;
+  onChangeAudioMode: (mode: AudioMode) => void;
+  bgMusicEnabled: boolean;
+  onToggleBgMusic: () => void;
   vocabList: VocabItem[];
   vocabMap: Record<string, VocabItem>;
+  customAudioMap: Record<string, CustomAudioItem>;
   builtInIds: Set<string>;
   hasModifiedDefaults: boolean;
   onImportVocabItems: (
@@ -61,9 +80,13 @@ const CATEGORIES: VocabCategory[] = [
 ];
 
 export const LessonBuilder: React.FC<LessonBuilderProps> = ({
-  soundEnabled,
+  audioMode,
+  onChangeAudioMode,
+  bgMusicEnabled,
+  onToggleBgMusic,
   vocabList,
   vocabMap,
+  customAudioMap,
   builtInIds,
   hasModifiedDefaults,
   onImportVocabItems,
@@ -74,6 +97,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   onCreateLesson,
   onOpenAudioInspector,
 }) => {
+  const voiceEnabled = isVoiceModeEnabled(audioMode);
+  const chimeEnabled = isChimeModeEnabled(audioMode);
+
   const [subject, setSubject] = useState('ចា');
   const [verb, setVerb] = useState('ឆា');
   const [selectedPictures, setSelectedPictures] = useState<PictureId[]>([
@@ -89,13 +115,196 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
 
+  const [editAudioMode, setEditAudioMode] = useState(false);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [activePreviewToken, setActivePreviewToken] = useState<
+    { rowIndex: number; tokenIndex: number } | 'title' | null
+  >(null);
+
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewTimersRef = useRef<number[]>([]);
 
   const cleanSubject = subject.trim() || 'ខា';
   const cleanVerb = verb.trim() || 'ឆា';
 
+  const getSyllableAudio = (text: string): string | undefined =>
+    customAudioMap[toCustomAudioId('syllable', text.trim())]?.audioDataUrl;
+
+  const clearPreviewPlayback = () => {
+    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+    previewTimersRef.current = [];
+    setActivePreviewToken(null);
+    setIsPreviewPlaying(false);
+    stopSpeaking();
+  };
+
+  useEffect(() => {
+    return () => {
+      previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+      previewTimersRef.current = [];
+      stopSpeaking();
+    };
+  }, []);
+
+  useEffect(() => {
+    clearPreviewPlayback();
+  }, [subject, verb, selectedPictures]);
+
+  const previewSingleSyllable = (
+    syl: string,
+    stepIdx = 0,
+    highlight?: { rowIndex: number; tokenIndex: number } | 'title'
+  ) => {
+    clearPreviewPlayback();
+    if (highlight) {
+      setActivePreviewToken(highlight);
+    }
+    const customAudio = getSyllableAudio(syl);
+    if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+      playSyllableChime(stepIdx, true, voiceEnabled);
+    }
+    speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
+
+    if (highlight) {
+      const t = window.setTimeout(() => {
+        setActivePreviewToken(null);
+      }, voiceEnabled && customAudio ? 850 : 520);
+      previewTimersRef.current.push(t);
+    }
+  };
+
+  const handleTapPreviewTitle = () => {
+    const titleText = `${cleanSubject} ${cleanSubject}`;
+    if (editAudioMode) {
+      clearPreviewPlayback();
+      onOpenAudioInspector({
+        scope: 'syllable',
+        focusKey: `syllable:${toCustomAudioId('syllable', titleText)}`,
+        seedSyllables: [titleText, cleanSubject, cleanVerb],
+      });
+      return;
+    }
+    previewSingleSyllable(titleText, 0, 'title');
+  };
+
+  const handleTapPreviewSyllable = (
+    rowIndex: number,
+    tokenIndex: number,
+    syl: string
+  ) => {
+    if (editAudioMode) {
+      clearPreviewPlayback();
+      onOpenAudioInspector({
+        scope: 'syllable',
+        focusKey: `syllable:${toCustomAudioId('syllable', syl)}`,
+        seedSyllables: [`${cleanSubject} ${cleanSubject}`, cleanSubject, cleanVerb],
+      });
+      return;
+    }
+    previewSingleSyllable(syl, tokenIndex, { rowIndex, tokenIndex });
+  };
+
+  const handleTapPreviewPicture = (rowIndex: number, vocab: VocabItem) => {
+    clearPreviewPlayback();
+    if (editAudioMode) {
+      onOpenAudioInspector({
+        scope: 'word',
+        focusKey: `word:${vocab.id}`,
+      });
+      return;
+    }
+    setActivePreviewToken({ rowIndex, tokenIndex: 3 });
+    if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+      playRevealChime(true, voiceEnabled);
+    }
+    speakKhmerText(vocab.word, voiceEnabled, 0.85, vocab.audioDataUrl);
+
+    const t = window.setTimeout(() => {
+      setActivePreviewToken((prev) =>
+        prev && prev !== 'title' && prev.rowIndex === rowIndex && prev.tokenIndex === 3
+          ? null
+          : prev
+      );
+    }, voiceEnabled && vocab.audioDataUrl ? 1050 : 650);
+    previewTimersRef.current.push(t);
+  };
+
+  const schedulePreviewRow = (
+    rowIndex: number,
+    picId: PictureId,
+    startOffsetMs: number,
+    isFinalRow: boolean
+  ): number => {
+    const stepMs = 560;
+    const syllables = [cleanSubject, cleanSubject, cleanVerb];
+    const vocab = vocabMap[picId];
+    const pictureWaitMs =
+      voiceEnabled && vocab?.audioDataUrl ? Math.max(stepMs, 1150) : stepMs;
+
+    syllables.forEach((syl, idx) => {
+      const customAudio = getSyllableAudio(syl);
+      const t = window.setTimeout(() => {
+        setActivePreviewToken({ rowIndex, tokenIndex: idx });
+        if (chimeEnabled && (!voiceEnabled || !customAudio)) {
+          playSyllableChime(idx, true, voiceEnabled);
+        }
+        speakKhmerText(syl, voiceEnabled, 0.88, customAudio, 'syllable');
+      }, startOffsetMs + idx * stepMs);
+      previewTimersRef.current.push(t);
+    });
+
+    const picTime = startOffsetMs + syllables.length * stepMs;
+    if (vocab) {
+      const tPic = window.setTimeout(() => {
+        setActivePreviewToken({ rowIndex, tokenIndex: 3 });
+        if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+          playRevealChime(true, voiceEnabled);
+        }
+        speakKhmerText(vocab.word, voiceEnabled, 0.88, vocab.audioDataUrl);
+      }, picTime);
+      previewTimersRef.current.push(tPic);
+    }
+
+    if (isFinalRow) {
+      const tEnd = window.setTimeout(() => {
+        setActivePreviewToken(null);
+        setIsPreviewPlaying(false);
+        playSuccessFanfare(chimeEnabled);
+      }, picTime + pictureWaitMs + 220);
+      previewTimersRef.current.push(tEnd);
+    }
+
+    return syllables.length * stepMs + pictureWaitMs + 320;
+  };
+
+  const handlePlayPreviewRow = (rowIndex: number, picId: PictureId) => {
+    clearPreviewPlayback();
+    setIsPreviewPlaying(true);
+    schedulePreviewRow(rowIndex, picId, 0, true);
+  };
+
+  const handlePlayAllPreview = () => {
+    if (selectedPictures.length === 0) return;
+    clearPreviewPlayback();
+    setIsPreviewPlaying(true);
+    let offset = 40;
+    const validPics = selectedPictures.filter((picId) => Boolean(vocabMap[picId]));
+    validPics.forEach((picId, idx) => {
+      const isLast = idx === validPics.length - 1;
+      offset += schedulePreviewRow(idx, picId, offset, isLast);
+    });
+  };
+
   const togglePicture = (id: PictureId) => {
     setErrorMsg('');
+    const willAdd = !selectedPictures.includes(id);
+    if (willAdd && vocabMap[id]) {
+      const vocab = vocabMap[id];
+      if (chimeEnabled && (!voiceEnabled || !vocab.audioDataUrl)) {
+        playRevealChime(true, voiceEnabled);
+      }
+      speakKhmerText(vocab.word, voiceEnabled, 0.88, vocab.audioDataUrl);
+    }
     setSelectedPictures((prev) => {
       if (prev.includes(id)) {
         return prev.filter((p) => p !== id);
@@ -166,7 +375,8 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       })),
     };
 
-    playSuccessFanfare(soundEnabled);
+    clearPreviewPlayback();
+    playSuccessFanfare(chimeEnabled);
     onCreateLesson(newLesson);
   };
 
@@ -195,11 +405,14 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             ១. ព្យាង្គគោល (ឧទាហរណ៍៖ ខា, កិ, ចា)
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            {PRESET_SUBJECTS.map((s) => (
+            {PRESET_SUBJECTS.map((s, idx) => (
               <button
                 key={s}
                 type="button"
-                onClick={() => setSubject(s)}
+                onClick={() => {
+                  setSubject(s);
+                  previewSingleSyllable(s, idx);
+                }}
                 className={`px-3.5 py-2 rounded-xl font-khmer-textbook text-xl font-bold border transition-colors ${
                   subject === s
                     ? 'bg-pink-600 text-white border-pink-600'
@@ -230,11 +443,14 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             ២. ពាក្យកិរិយាសព្ទ (ឧទាហរណ៍៖ ឆា, ទិញ, រក)
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            {PRESET_VERBS.map((v) => (
+            {PRESET_VERBS.map((v, idx) => (
               <button
                 key={v}
                 type="button"
-                onClick={() => setVerb(v)}
+                onClick={() => {
+                  setVerb(v);
+                  previewSingleSyllable(v, idx);
+                }}
                 className={`px-3.5 py-2 rounded-xl font-khmer-textbook text-lg font-bold border transition-colors ${
                   verb === v
                     ? 'bg-stone-900 text-white border-stone-900'
@@ -360,7 +576,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
               existingVocab={vocabList}
               onImportComplete={(items) => {
                 onImportVocabItems(items);
-                playSuccessFanfare(soundEnabled);
+                playSuccessFanfare(chimeEnabled);
                 setNoticeMsg(`បាននាំចូលរូបភាពចំនួន ${items.length} រូបដោយជោគជ័យ!`);
                 setStudioMode('closed');
               }}
@@ -642,12 +858,100 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
       </section>
 
       {/* Right Live Sheet Preview */}
-      <aside className="min-w-0 lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 sm:p-8 space-y-6 shadow-sm">
-        <div className="flex items-center justify-between border-b border-stone-100 pb-4">
-          <span className="text-xs font-bold text-stone-500">ទិដ្ឋភាពមេរៀនសាកល្បង</span>
-          <span className="font-khmer-textbook text-2xl font-bold text-[#E11D74]">
-            {cleanSubject} {cleanSubject}
-          </span>
+      <aside className="min-w-0 lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 sm:p-7 space-y-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+          <div className="min-w-0">
+            <span className="block text-xs font-bold text-stone-500">
+              ទិដ្ឋភាពមេរៀនសាកល្បង
+            </span>
+            <span className="block text-xs text-stone-400 mt-0.5">
+              ចុចលើព្យាង្គ រូបភាព ឬ ប៊ូតុងស្តាប់ ដើម្បីសាកល្បងសំឡេង
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleTapPreviewTitle}
+            title="ចុចដើម្បីស្ដាប់សំឡេងចំណងជើង"
+            className={`min-h-[44px] px-3 py-1 rounded-xl font-khmer-textbook text-2xl font-bold text-[#E11D74] inline-flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
+              activePreviewToken === 'title'
+                ? 'bg-pink-50 scale-105 ring-2 ring-pink-300'
+                : 'hover:bg-pink-50/70 active:scale-95'
+            }`}
+          >
+            <span>
+              {cleanSubject} {cleanSubject}
+            </span>
+            <Volume2 className="w-4 h-4 text-pink-500 shrink-0" />
+          </button>
+        </div>
+
+        {/* Sound Preview & Edit Toolbar */}
+        <div className="space-y-3 pb-3 border-b border-stone-100">
+          <div className="flex flex-wrap items-center gap-2">
+            {isPreviewPlaying ? (
+              <button
+                type="button"
+                onClick={clearPreviewPlayback}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-stone-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-stone-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>ឈប់អាន</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedPictures.length === 0}
+                onClick={handlePlayAllPreview}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-500 text-stone-950 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>ស្ដាប់សាកល្បងទាំងអស់</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-pressed={editAudioMode}
+              onClick={() => setEditAudioMode((prev) => !prev)}
+              className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                editAudioMode
+                  ? 'bg-pink-600 border-pink-600 text-white'
+                  : 'bg-white border-stone-200 text-stone-700 hover:border-pink-400 hover:text-pink-700'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5 shrink-0" />
+              <span>{editAudioMode ? 'កំពុងកែសំឡេង (ចុចតួ)' : 'ចុចតួដើម្បីកែសំឡេង'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAudioInspector({
+                  scope: 'syllable',
+                  focusKey: `syllable:${toCustomAudioId('syllable', cleanSubject)}`,
+                  seedSyllables: [`${cleanSubject} ${cleanSubject}`, cleanSubject, cleanVerb],
+                })
+              }
+              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-pink-600 shrink-0" />
+              <span>កែសំឡេងព្យាង្គ</span>
+            </button>
+          </div>
+
+          <AudioModeControl
+            compact
+            audioMode={audioMode}
+            onChangeAudioMode={onChangeAudioMode}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleBgMusic={onToggleBgMusic}
+          />
+
+          {editAudioMode && (
+            <p className="text-xs font-semibold text-pink-700">
+              ចុចលើព្យាង្គ ({cleanSubject}, {cleanVerb}) ឬ រូបភាពណាមួយខាងក្រោម ដើម្បីថត ឬ កែសំឡេងផ្ទាល់។
+            </p>
+          )}
         </div>
 
         {selectedPictures.length === 0 ? (
@@ -656,29 +960,105 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
           </p>
         ) : (
           <div className="divide-y divide-stone-100">
-            {selectedPictures.map((picId, idx) => {
+            {selectedPictures.map((picId, rowIdx) => {
               const vocab = vocabMap[picId];
               if (!vocab) return null;
+              const rowSyllables = [cleanSubject, cleanSubject, cleanVerb];
+              const isPicHighlighted =
+                activePreviewToken !== 'title' &&
+                activePreviewToken?.rowIndex === rowIdx &&
+                activePreviewToken?.tokenIndex === 3;
+
               return (
                 <div
-                  key={`${picId}-${idx}`}
-                  className="py-3.5 flex items-center justify-between gap-4"
+                  key={`${picId}-${rowIdx}`}
+                  className="py-3 flex flex-wrap items-center justify-between gap-2.5"
                 >
-                  <div className="font-khmer-textbook text-2xl sm:text-3xl font-bold text-stone-900 flex items-center gap-2.5">
-                    <span>{cleanSubject}</span>
-                    <span>{cleanSubject}</span>
-                    <span>{cleanVerb}</span>
+                  <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                    {rowSyllables.map((syl, sylIdx) => {
+                      const isSylHighlighted =
+                        activePreviewToken !== 'title' &&
+                        activePreviewToken?.rowIndex === rowIdx &&
+                        activePreviewToken?.tokenIndex === sylIdx;
+                      const hasCustomSyl = Boolean(getSyllableAudio(syl));
+
+                      return (
+                        <button
+                          key={`${picId}-${rowIdx}-s-${sylIdx}`}
+                          type="button"
+                          onClick={() =>
+                            handleTapPreviewSyllable(rowIdx, sylIdx, syl)
+                          }
+                          title={
+                            editAudioMode
+                              ? `កែសំឡេងព្យាង្គ ${syl}`
+                              : `ស្ដាប់ព្យាង្គ ${syl}`
+                          }
+                          aria-label={`ស្ដាប់ព្យាង្គ ${syl}`}
+                          className={`min-h-[44px] px-2 py-1 rounded-xl font-khmer-textbook text-2xl sm:text-3xl font-bold transition-all inline-flex items-center gap-1 select-none ${
+                            isSylHighlighted
+                              ? 'bg-amber-200 text-stone-950 scale-105 shadow-xs'
+                              : editAudioMode
+                              ? 'text-pink-700 bg-pink-50/70 hover:bg-pink-100'
+                              : 'text-stone-900 hover:bg-amber-50 active:scale-95'
+                          }`}
+                        >
+                          <span>{syl}</span>
+                          {hasCustomSyl && (
+                            <Volume2
+                              className="w-3 h-3 text-emerald-600 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="flex items-center gap-2 bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5">
-                    <PictureIllustration
-                      id={picId}
-                      imageUrl={vocab.imageDataUrl}
-                      alt={vocab.word}
-                      className="w-12 h-12"
-                    />
-                    <span className="text-xs font-semibold text-stone-500">
-                      ({vocab.word})
-                    </span>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleTapPreviewPicture(rowIdx, vocab)}
+                      title={
+                        editAudioMode
+                          ? `កែសំឡេងពាក្យ ${vocab.word}`
+                          : `ស្ដាប់ពាក្យ ${vocab.word}`
+                      }
+                      aria-label={`ស្ដាប់ពាក្យ ${vocab.word}`}
+                      className={`min-h-[48px] flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-all ${
+                        isPicHighlighted
+                          ? 'bg-amber-100 border-amber-400 scale-105 shadow-xs'
+                          : editAudioMode
+                          ? 'bg-pink-50/60 border-pink-300 hover:border-pink-500'
+                          : 'bg-stone-50 border-stone-200 hover:border-pink-300 hover:bg-pink-50/30 active:scale-95'
+                      }`}
+                    >
+                      <PictureIllustration
+                        id={picId}
+                        imageUrl={vocab.imageDataUrl}
+                        alt={vocab.word}
+                        className="w-11 h-11"
+                      />
+                      <span className="text-xs font-semibold text-stone-700 inline-flex items-center gap-1">
+                        <span>({vocab.word})</span>
+                        {vocab.audioDataUrl && (
+                          <Volume2
+                            className="w-3 h-3 text-emerald-600 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePlayPreviewRow(rowIdx, picId)}
+                      title={`ស្ដាប់ជួរទី ${rowIdx + 1}`}
+                      aria-label={`ស្ដាប់ជួរទី ${rowIdx + 1}`}
+                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900 transition-colors inline-flex items-center justify-center shrink-0"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               );

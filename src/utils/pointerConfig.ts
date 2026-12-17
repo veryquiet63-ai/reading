@@ -1,0 +1,193 @@
+import { PointerConfig, PointerShapeId } from '../types/reading';
+
+const POINTER_STORAGE_KEY = 'aan_sabay_pointer_config_v1';
+
+export const DEFAULT_POINTER_CONFIG: PointerConfig = {
+  enabled: true,
+  shapeId: 'hand_classic',
+  skinColor: '#FFE2C4',
+  accentColor: '#E11D74',
+  size: 'md',
+  rotationDeg: -12,
+  flipX: false,
+  showTapHalo: true,
+};
+
+export interface PointerShapeMeta {
+  id: Exclude<PointerShapeId, 'custom_image'>;
+  label: string;
+}
+
+export const POINTER_SHAPE_OPTIONS: PointerShapeMeta[] = [
+  { id: 'hand_classic', label: 'ដៃកុមារ' },
+  { id: 'hand_gloved', label: 'ដៃស្រោមស' },
+  { id: 'magic_wand', label: 'ដំបងផ្កាយ' },
+  { id: 'pencil_tip', label: 'ខ្មៅដៃ' },
+  { id: 'bamboo_stick', label: 'ឈើចង្អុល' },
+  { id: 'cute_arrow', label: 'ព្រួញចង្អុល' },
+];
+
+export const POINTER_BODY_SWATCHES: { color: string; label: string }[] = [
+  { color: '#FFE2C4', label: 'ស្បែកស្រស់' },
+  { color: '#F5C49E', label: 'ស្បែកត្នោតស្រាល' },
+  { color: '#FFFFFF', label: 'សស្អាត' },
+  { color: '#FDE047', label: 'លឿងភ្លឺ' },
+  { color: '#BAE6FD', label: 'ខៀវស្រទន់' },
+  { color: '#FBCFE8', label: 'ផ្កាឈូក' },
+];
+
+export const POINTER_ACCENT_SWATCHES: { color: string; label: string }[] = [
+  { color: '#E11D74', label: 'ផ្កាឈូក' },
+  { color: '#2563EB', label: 'ខៀវ' },
+  { color: '#D97706', label: 'លឿងទុំ' },
+  { color: '#059669', label: 'បៃតង' },
+  { color: '#7C3AED', label: 'ស្វាយ' },
+  { color: '#1C1917', label: 'ខ្មៅ' },
+];
+
+const VALID_SHAPES = new Set<PointerShapeId>([
+  'hand_classic',
+  'hand_gloved',
+  'magic_wand',
+  'pencil_tip',
+  'bamboo_stick',
+  'cute_arrow',
+  'custom_image',
+]);
+
+export function loadPointerConfig(): PointerConfig {
+  try {
+    const raw = localStorage.getItem(POINTER_STORAGE_KEY);
+    if (!raw) return DEFAULT_POINTER_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<PointerConfig>;
+    const shapeId =
+      parsed.shapeId && VALID_SHAPES.has(parsed.shapeId)
+        ? parsed.shapeId
+        : DEFAULT_POINTER_CONFIG.shapeId;
+
+    const customImageDataUrl =
+      typeof parsed.customImageDataUrl === 'string' &&
+      parsed.customImageDataUrl.startsWith('data:image/')
+        ? parsed.customImageDataUrl
+        : undefined;
+
+    return {
+      enabled:
+        typeof parsed.enabled === 'boolean'
+          ? parsed.enabled
+          : DEFAULT_POINTER_CONFIG.enabled,
+      shapeId:
+        shapeId === 'custom_image' && !customImageDataUrl
+          ? DEFAULT_POINTER_CONFIG.shapeId
+          : shapeId,
+      skinColor:
+        typeof parsed.skinColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(parsed.skinColor)
+          ? parsed.skinColor
+          : DEFAULT_POINTER_CONFIG.skinColor,
+      accentColor:
+        typeof parsed.accentColor === 'string' &&
+        /^#[0-9A-Fa-f]{6}$/.test(parsed.accentColor)
+          ? parsed.accentColor
+          : DEFAULT_POINTER_CONFIG.accentColor,
+      size:
+        parsed.size === 'sm' || parsed.size === 'md' || parsed.size === 'lg'
+          ? parsed.size
+          : DEFAULT_POINTER_CONFIG.size,
+      rotationDeg:
+        typeof parsed.rotationDeg === 'number' && Number.isFinite(parsed.rotationDeg)
+          ? Math.max(-45, Math.min(45, Math.round(parsed.rotationDeg)))
+          : DEFAULT_POINTER_CONFIG.rotationDeg,
+      flipX:
+        typeof parsed.flipX === 'boolean'
+          ? parsed.flipX
+          : DEFAULT_POINTER_CONFIG.flipX,
+      showTapHalo:
+        typeof parsed.showTapHalo === 'boolean'
+          ? parsed.showTapHalo
+          : DEFAULT_POINTER_CONFIG.showTapHalo,
+      customImageDataUrl,
+    };
+  } catch {
+    return DEFAULT_POINTER_CONFIG;
+  }
+}
+
+export function savePointerConfig(config: PointerConfig): void {
+  try {
+    localStorage.setItem(POINTER_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearNearWhitePixels(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    if (a === 0) continue;
+    const minChannel = Math.min(r, g, b);
+    const maxChannel = Math.max(r, g, b);
+    const spread = maxChannel - minChannel;
+    if (minChannel >= 240 && spread <= 22) {
+      data[i + 3] = 0;
+    } else if (minChannel >= 218 && spread <= 26) {
+      const fade = Math.round(((240 - minChannel) / 22) * a);
+      data[i + 3] = Math.max(0, Math.min(a, fade));
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function renderImageToDataUrl(
+  src: string,
+  maxDim = 160,
+  removeWhiteBg = false
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('មិនអាចអានរូបភាពនេះបានទេ។'));
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+      const targetW = Math.max(1, Math.round(img.width * scale));
+      const targetH = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas unavailable'));
+        return;
+      }
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      if (removeWhiteBg) {
+        clearNearWhitePixels(ctx, targetW, targetH);
+      }
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.src = src;
+  });
+}
+
+export function processImportedPointerFile(
+  file: File,
+  removeWhiteBg = false
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('មិនអាចបើកឯកសាររូបភាពបានទេ។'));
+    reader.onload = () => {
+      const src = String(reader.result || '');
+      renderImageToDataUrl(src, 160, removeWhiteBg).then(resolve).catch(reject);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function removeWhiteBackgroundFromDataUrl(dataUrl: string): Promise<string> {
+  return renderImageToDataUrl(dataUrl, 160, true);
+}

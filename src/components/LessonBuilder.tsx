@@ -28,6 +28,7 @@ import {
   AudioMode,
   CustomAudioItem,
   PictureId,
+  PointerConfig,
   ReadingLesson,
   ReadingRow,
   VocabCategory,
@@ -47,6 +48,8 @@ import { compressImageToDataUrl } from '../utils/imageImport';
 import { parseRowTokens, serializeTokensToRow } from '../utils/rowTokens';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
+import { PointerControlBar } from './PointerControlBar';
+import { PointerMarker } from './PointerMarker';
 import { PromptImageStudio } from './PromptImageStudio';
 import { VoiceRecorderControl } from './VoiceRecorderControl';
 
@@ -77,6 +80,9 @@ interface LessonBuilderProps {
   onCreateLesson: (lesson: ReadingLesson) => void;
   onUpdateLesson: (lesson: ReadingLesson) => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
+  pointerConfig: PointerConfig;
+  onTogglePointerEnabled: () => void;
+  onOpenPointerCustomizer: () => void;
 }
 
 type BuilderMode = 'sentence' | 'quick';
@@ -135,6 +141,9 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
   onCreateLesson,
   onUpdateLesson,
   onOpenAudioInspector,
+  pointerConfig,
+  onTogglePointerEnabled,
+  onOpenPointerCustomizer,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -1915,7 +1924,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             type="button"
             onClick={handleTapPreviewTitle}
             title="ចុចដើម្បីស្ដាប់សំឡេងចំណងជើង"
-            className={`min-h-[44px] px-3 py-1 rounded-xl font-khmer-textbook text-2xl font-bold text-[#E11D74] inline-flex items-center gap-2 transition-all duration-150 max-w-full ${
+            className={`relative min-h-[44px] px-3 py-1 rounded-xl font-khmer-textbook text-2xl font-bold text-[#E11D74] inline-flex items-center gap-2 transition-all duration-150 max-w-full ${
               activePreviewToken === 'title'
                 ? 'bg-pink-100 ring-2 ring-pink-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
                 : 'hover:bg-pink-50/70 active:scale-95'
@@ -1923,6 +1932,13 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
           >
             <span className="truncate">{cleanTitle}</span>
             <Volume2 className="w-4 h-4 text-pink-500 shrink-0" />
+            {activePreviewToken === 'title' && (
+              <PointerMarker
+                config={pointerConfig}
+                scaleMultiplier={0.85}
+                className="absolute -bottom-3 -right-2"
+              />
+            )}
           </button>
         </div>
 
@@ -1988,6 +2004,13 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
             onToggleBgMusic={onToggleBgMusic}
           />
 
+          <PointerControlBar
+            compact
+            pointerConfig={pointerConfig}
+            onToggleEnabled={onTogglePointerEnabled}
+            onOpenCustomizer={onOpenPointerCustomizer}
+          />
+
           {editAudioMode && (
             <p className="text-xs font-semibold text-pink-700">
               ចុចលើចំណងជើង ព្យាង្គ ឬ រូបភាពណាមួយខាងក្រោម ដើម្បីថត ឬ កែសំឡេងផ្ទាល់។
@@ -2035,7 +2058,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                                 : `ស្ដាប់ព្យាង្គ ${tok.text}`
                             }
                             aria-label={`ស្ដាប់ព្យាង្គ ${tok.text}`}
-                            className={`min-h-[44px] px-2 py-1 rounded-xl font-khmer-textbook text-2xl sm:text-3xl font-bold transition-all duration-150 inline-flex items-center gap-1 select-none ${
+                            className={`relative min-h-[44px] px-2 py-1 rounded-xl font-khmer-textbook text-2xl sm:text-3xl font-bold transition-all duration-150 inline-flex items-center gap-1 select-none ${
                               isHighlighted
                                 ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                 : editAudioMode
@@ -2048,6 +2071,13 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                               <Volume2
                                 className="w-3 h-3 text-emerald-600 shrink-0"
                                 aria-hidden="true"
+                              />
+                            )}
+                            {isHighlighted && (
+                              <PointerMarker
+                                config={pointerConfig}
+                                scaleMultiplier={0.8}
+                                className="absolute -bottom-3 -right-2"
                               />
                             )}
                           </button>
@@ -2073,7 +2103,7 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                               : `ស្ដាប់ពាក្យ ${vocab.word}`
                           }
                           aria-label={`ស្ដាប់ពាក្យ ${vocab.word}`}
-                          className={`min-h-[48px] flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-all duration-150 ${
+                          className={`relative min-h-[48px] flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-all duration-150 ${
                             isHighlighted
                               ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
                               : editAudioMode
@@ -2096,6 +2126,13 @@ export const LessonBuilder: React.FC<LessonBuilderProps> = ({
                               />
                             )}
                           </span>
+                          {isHighlighted && (
+                            <PointerMarker
+                              config={pointerConfig}
+                              scaleMultiplier={0.85}
+                              className="absolute -bottom-3 -right-2"
+                            />
+                          )}
                         </button>
                       );
                     })}

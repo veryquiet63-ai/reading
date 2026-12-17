@@ -115,3 +115,24 @@ export interface AccessRequest {
   updatedAtMs?: number;
 }
 
+export type PointerShapeId =
+  | 'hand_classic'
+  | 'hand_gloved'
+  | 'magic_wand'
+  | 'pencil_tip'
+  | 'bamboo_stick'
+  | 'cute_arrow'
+  | 'custom_image';
+
+export interface PointerConfig {
+  enabled: boolean;
+  shapeId: PointerShapeId;
+  skinColor: string;
+  accentColor: string;
+  size: 'sm' | 'md' | 'lg';
+  rotationDeg: number;
+  flipX: boolean;
+  showTapHalo: boolean;
+  customImageDataUrl?: string;
+}
+

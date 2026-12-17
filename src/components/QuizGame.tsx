@@ -16,6 +16,7 @@ import {
   AudioMode,
   CustomAudioItem,
   PictureId,
+  PointerConfig,
   ReadingLesson,
   VocabItem,
 } from '../types/reading';
@@ -32,6 +33,8 @@ import {
 } from '../utils/audio';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
+import { PointerControlBar } from './PointerControlBar';
+import { PointerMarker } from './PointerMarker';
 import { parseRowTokens } from '../utils/rowTokens';
 
 interface QuizGameProps {
@@ -46,6 +49,9 @@ interface QuizGameProps {
   totalStars: number;
   onEarnStar: () => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
+  pointerConfig: PointerConfig;
+  onTogglePointerEnabled: () => void;
+  onOpenPointerCustomizer: () => void;
 }
 
 type QuizType = 'find-picture' | 'find-word' | 'mixed';
@@ -160,6 +166,9 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   totalStars,
   onEarnStar,
   onOpenAudioInspector,
+  pointerConfig,
+  onTogglePointerEnabled,
+  onOpenPointerCustomizer,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -174,6 +183,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   const [isCorrect, setIsCorrect] = useState(false);
   const [sessionScore, setSessionScore] = useState(0);
   const [finished, setFinished] = useState(false);
+  const [pointerKey, setPointerKey] = useState<string | null>(null);
   const speechTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -211,12 +221,14 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     setIsCorrect(false);
     setSessionScore(0);
     setFinished(false);
+    setPointerKey(null);
   };
 
   const handlePickOption = (optionId: PictureId) => {
     if (isCorrect || !currentQ) return;
 
     setSelectedId(optionId);
+    setPointerKey(`option-${optionId}`);
     if (optionId === currentQ.targetId) {
       setIsCorrect(true);
       if (wrongAttempts.length === 0) {
@@ -251,6 +263,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       speechTimerRef.current = null;
     }
     stopSpeaking();
+    setPointerKey(null);
     if (currentIdx + 1 >= questions.length) {
       setFinished(true);
       playSuccessFanfare(chimeEnabled);
@@ -391,20 +404,28 @@ export const QuizGame: React.FC<QuizGameProps> = ({
             bgMusicEnabled={bgMusicEnabled}
             onToggleBgMusic={onToggleBgMusic}
           />
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAudioInspector(
-                targetVocab
-                  ? { scope: 'word', focusKey: `word:${targetVocab.id}` }
-                  : 'all'
-              )
-            }
-            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Mic className="w-3.5 h-3.5 text-pink-600" />
-            <span>កែសំឡេង</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <PointerControlBar
+              compact
+              pointerConfig={pointerConfig}
+              onToggleEnabled={onTogglePointerEnabled}
+              onOpenCustomizer={onOpenPointerCustomizer}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAudioInspector(
+                  targetVocab
+                    ? { scope: 'word', focusKey: `word:${targetVocab.id}` }
+                    : 'all'
+                )
+              }
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-stone-700 text-xs font-semibold hover:border-pink-400 hover:text-pink-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Mic className="w-3.5 h-3.5 text-pink-600" />
+              <span>កែសំឡេង</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -447,6 +468,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => {
+                      setPointerKey(`prompt-syl-${idx}`);
                       const customAudio =
                         customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
                       if (chimeEnabled && (!voiceEnabled || !customAudio)) {
@@ -454,14 +476,22 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                       }
                       speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
                     }}
-                    className="font-khmer-textbook text-3xl sm:text-5xl font-bold text-stone-900 hover:text-amber-700 transition-colors"
+                    className="relative font-khmer-textbook text-3xl sm:text-5xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 rounded-xl"
                   >
                     {syl}
+                    {pointerKey === `prompt-syl-${idx}` && (
+                      <PointerMarker
+                        config={pointerConfig}
+                        scaleMultiplier={0.85}
+                        className="absolute -bottom-3 -right-2"
+                      />
+                    )}
                   </button>
                 ))}
                 <button
                   type="button"
                   onClick={() => {
+                    setPointerKey('prompt-word');
                     if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
                       playSyllableChime(3, true, voiceEnabled);
                     }
@@ -472,13 +502,20 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                       targetVocab.audioDataUrl
                     );
                   }}
-                  className="font-khmer-textbook text-3xl sm:text-5xl font-bold text-pink-600 px-4 py-1.5 rounded-xl bg-pink-50 border border-pink-200 hover:bg-pink-100 transition-colors"
+                  className="relative font-khmer-textbook text-3xl sm:text-5xl font-bold text-pink-600 px-4 py-1.5 rounded-xl bg-pink-50 border border-pink-200 hover:bg-pink-100 transition-colors"
                 >
                   {targetVocab.word}
+                  {pointerKey === 'prompt-word' && (
+                    <PointerMarker
+                      config={pointerConfig}
+                      className="absolute -bottom-3 -right-2"
+                    />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
+                    setPointerKey('prompt-word');
                     if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
                       playRevealChime(true, voiceEnabled);
                     }
@@ -504,6 +541,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                         key={idx}
                         type="button"
                         onClick={() => {
+                          setPointerKey(`prompt-syl-${idx}`);
                           const customAudio =
                             customAudioMap[toCustomAudioId('syllable', syl)]?.audioDataUrl;
                           if (chimeEnabled && (!voiceEnabled || !customAudio)) {
@@ -511,9 +549,16 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                           }
                           speakKhmerText(syl, voiceEnabled, 0.85, customAudio, 'syllable');
                         }}
-                        className="font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 py-1 rounded-lg"
+                        className="relative font-khmer-textbook text-3xl sm:text-4xl font-bold text-stone-900 hover:text-amber-700 transition-colors px-1.5 py-1 rounded-lg"
                       >
                         {syl}
+                        {pointerKey === `prompt-syl-${idx}` && (
+                          <PointerMarker
+                            config={pointerConfig}
+                            scaleMultiplier={0.85}
+                            className="absolute -bottom-3 -right-2"
+                          />
+                        )}
                       </button>
                     ))}
                   </div>
@@ -521,6 +566,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setPointerKey('prompt-pic');
                     if (chimeEnabled && (!voiceEnabled || !targetVocab.audioDataUrl)) {
                       playRevealChime(true, voiceEnabled);
                     }
@@ -531,7 +577,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                       targetVocab.audioDataUrl
                     );
                   }}
-                  className="p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs hover:border-pink-400 active:scale-95 transition-all"
+                  className="relative p-3 rounded-2xl bg-white border-2 border-pink-200 shadow-xs hover:border-pink-400 active:scale-95 transition-all"
                   aria-label="ស្ដាប់សំឡេងរូបភាព"
                 >
                   <PictureIllustration
@@ -540,6 +586,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                     alt={targetVocab.word}
                     className="w-24 h-24 sm:w-28 sm:h-28"
                   />
+                  {pointerKey === 'prompt-pic' && (
+                    <PointerMarker
+                      config={pointerConfig}
+                      className="absolute -bottom-3 -right-2"
+                    />
+                  )}
                 </button>
               </div>
             )}
@@ -552,6 +604,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               const isThisCorrect = isCorrect && optId === currentQ.targetId;
               const isThisWrong = wrongAttempts.includes(optId);
               const isThisSelected = selectedId === optId;
+              const isThisPointed = pointerKey === `option-${optId}`;
 
               return (
                 <button
@@ -559,7 +612,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   type="button"
                   disabled={isCorrect}
                   onClick={() => handlePickOption(optId)}
-                  className={`p-4 sm:p-5 rounded-2xl border-2 flex flex-col items-center justify-center gap-2.5 transition-all focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                  className={`relative p-4 sm:p-5 rounded-2xl border-2 flex flex-col items-center justify-center gap-2.5 transition-all focus-visible:outline-2 focus-visible:outline-pink-600 ${
                     isThisCorrect
                       ? 'bg-emerald-50 border-emerald-500 scale-[1.03] shadow-sm animate-gentle-pop'
                       : isThisWrong
@@ -591,6 +644,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                     >
                       {vocab.word}
                     </span>
+                  )}
+                  {isThisPointed && (
+                    <PointerMarker
+                      config={pointerConfig}
+                      className="absolute -bottom-3 -right-2"
+                    />
                   )}
                 </button>
               );

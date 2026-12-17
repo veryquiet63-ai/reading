@@ -18,6 +18,7 @@ import {
   AudioInspectorScope,
   AudioMode,
   CustomAudioItem,
+  PointerConfig,
   ReadingLesson,
   ReadingRow,
   ReadingSpeed,
@@ -37,6 +38,8 @@ import {
 import { parseRowTokens, rowHasExplicitPicTokens } from '../utils/rowTokens';
 import { AudioModeControl } from './AudioModeControl';
 import { PictureIllustration } from './PictureIllustration';
+import { PointerControlBar } from './PointerControlBar';
+import { PointerMarker } from './PointerMarker';
 
 interface ReadingStageProps {
   lessons: ReadingLesson[];
@@ -55,6 +58,9 @@ interface ReadingStageProps {
   onEditCustomLesson?: (lesson: ReadingLesson) => void;
   onDeleteCustomLesson?: (lessonId: string) => void;
   onOpenAudioInspector: (target?: AudioInspectorScope | AudioInspectorLaunch) => void;
+  pointerConfig: PointerConfig;
+  onTogglePointerEnabled: () => void;
+  onOpenPointerCustomizer: () => void;
 }
 
 const SPEED_MS: Record<ReadingSpeed, number> = {
@@ -80,6 +86,9 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
   onEditCustomLesson,
   onDeleteCustomLesson,
   onOpenAudioInspector,
+  pointerConfig,
+  onTogglePointerEnabled,
+  onOpenPointerCustomizer,
 }) => {
   const voiceEnabled = isVoiceModeEnabled(audioMode);
   const chimeEnabled = isChimeModeEnabled(audioMode);
@@ -472,7 +481,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                 }, voiceEnabled && titleAudio ? 950 : 650);
                 playbackTimersRef.current.push(t);
               }}
-              className={`group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2.5 py-1.5 -mx-2 transition-all duration-150 ${
+              className={`relative group text-left focus-visible:outline-2 focus-visible:outline-pink-600 rounded-xl px-2.5 py-1.5 -mx-2 transition-all duration-150 ${
                 activeToken === 'title'
                   ? 'bg-pink-100 ring-2 ring-pink-400 -translate-y-1.5 scale-105 shadow-md animate-gentle-pop'
                   : 'hover:bg-pink-50/60 active:scale-95'
@@ -482,6 +491,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
               <h1 className="font-khmer-textbook text-4xl sm:text-5xl font-bold text-[#E11D74] tracking-wide">
                 {lesson.title}
               </h1>
+              {activeToken === 'title' && (
+                <PointerMarker
+                  config={pointerConfig}
+                  className="absolute -bottom-3 -right-3"
+                />
+              )}
             </button>
 
             <div className="flex items-center gap-2">
@@ -549,7 +564,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                   onClick={() =>
                                     handleTapSyllable(row.id, tok.text, tokIndex)
                                   }
-                                  className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                                  className={`relative min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
                                     isActive
                                       ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                       : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
@@ -557,6 +572,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                   aria-label={`អានព្យាង្គ ${tok.text}`}
                                 >
                                   {tok.text}
+                                  {isActive && (
+                                    <PointerMarker
+                                      config={pointerConfig}
+                                      scaleMultiplier={0.85}
+                                      className="absolute -bottom-3 -right-2"
+                                    />
+                                  )}
                                 </button>
                               );
                             }
@@ -578,7 +600,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                 onClick={() =>
                                   handleTapPicture(row.id, tok.pictureId, tokIndex)
                                 }
-                                className={`group flex flex-col items-center justify-center min-w-[96px] sm:min-w-[112px] px-3 py-2 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
+                                className={`relative group flex flex-col items-center justify-center min-w-[96px] sm:min-w-[112px] px-3 py-2 rounded-2xl border-2 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-pink-600 ${
                                   isActive
                                     ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 -translate-y-1.5 scale-[1.05] shadow-md animate-gentle-pop'
                                     : isRowCompleted
@@ -605,6 +627,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                   <span className="mt-1 text-[11px] font-medium text-stone-400 group-hover:text-pink-600 transition-colors">
                                     {visibilityMode === 'peek' ? 'ចុចបើកពាក្យ' : 'បិទពាក្យ'}
                                   </span>
+                                )}
+                                {isActive && (
+                                  <PointerMarker
+                                    config={pointerConfig}
+                                    className="absolute -bottom-3 -right-2"
+                                  />
                                 )}
                               </button>
                             );
@@ -681,7 +709,7 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                 onClick={() =>
                                   handleTapSyllable(row.id, tok.text, sylIndex)
                                 }
-                                className={`min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                                className={`relative min-h-[44px] font-khmer-textbook text-3xl sm:text-4xl lg:text-5xl font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition-all duration-150 select-none focus-visible:outline-2 focus-visible:outline-amber-500 ${
                                   isHighlighted
                                     ? 'bg-amber-300 text-stone-950 ring-2 ring-amber-500 -translate-y-1.5 scale-110 shadow-md animate-gentle-pop'
                                     : 'text-stone-900 hover:bg-amber-50 hover:text-amber-900 active:scale-95'
@@ -689,6 +717,13 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                                 aria-label={`អានព្យាង្គ ${tok.text}`}
                               >
                                 {tok.text}
+                                {isHighlighted && (
+                                  <PointerMarker
+                                    config={pointerConfig}
+                                    scaleMultiplier={0.85}
+                                    className="absolute -bottom-3 -right-2"
+                                  />
+                                )}
                               </button>
                             );
                           })}
@@ -744,6 +779,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                               ? 'ចុចបើកពាក្យ'
                               : 'ពាក្យបិទដោយរូប'}
                           </span>
+                        )}
+                        {isPictureActive && (
+                          <PointerMarker
+                            config={pointerConfig}
+                            className="absolute -bottom-3 -right-2"
+                          />
                         )}
                       </button>
 
@@ -914,6 +955,12 @@ export const ReadingStage: React.FC<ReadingStageProps> = ({
                 <span>ពិនិត្យសំឡេងទាំងអស់</span>
               </button>
             </div>
+
+            <PointerControlBar
+              pointerConfig={pointerConfig}
+              onToggleEnabled={onTogglePointerEnabled}
+              onOpenCustomizer={onOpenPointerCustomizer}
+            />
           </div>
 
           {/* Original Textbook Sample Reference */}

@@ -25,6 +25,7 @@ import {
   AudioMode,
   CustomAudioItem,
   CustomAudioKind,
+  PointerConfig,
   ReadingLesson,
   VocabCategory,
   VocabItem,
@@ -38,11 +39,13 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessGate, DEFAULT_REQUEST_MESSAGE } from './components/AccessGate';
 import { AdminApprovalsModal } from './components/AdminApprovalsModal';
 import { AudioInspectorModal } from './components/AudioInspectorModal';
+import { PointerCustomizerModal } from './components/PointerCustomizerModal';
 import {
   startBackgroundMusic,
   stopBackgroundMusic,
   toCustomAudioId,
 } from './utils/audio';
+import { loadPointerConfig, savePointerConfig } from './utils/pointerConfig';
 import { encodePicToken, isEncodedPicToken } from './utils/rowTokens';
 import {
   auth,
@@ -141,6 +144,8 @@ export default function App() {
     string[] | undefined
   >(undefined);
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [pointerConfig, setPointerConfig] = useState<PointerConfig>(loadPointerConfig);
+  const [pointerModalOpen, setPointerModalOpen] = useState(false);
 
   const [customLessons, setCustomLessons] = useState<ReadingLesson[]>(() => {
     try {
@@ -496,6 +501,14 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  useEffect(() => {
+    savePointerConfig(pointerConfig);
+  }, [pointerConfig]);
+
+  const handleTogglePointerEnabled = () => {
+    setPointerConfig((prev) => ({ ...prev, enabled: !prev.enabled }));
   };
 
   const handleGoogleSignIn = async (useRedirect = false) => {
@@ -1106,6 +1119,9 @@ export default function App() {
             onEditCustomLesson={handleEditCustomLesson}
             onDeleteCustomLesson={handleDeleteCustomLesson}
             onOpenAudioInspector={openAudioInspector}
+            pointerConfig={pointerConfig}
+            onTogglePointerEnabled={handleTogglePointerEnabled}
+            onOpenPointerCustomizer={() => setPointerModalOpen(true)}
           />
         )}
 
@@ -1117,6 +1133,9 @@ export default function App() {
             onToggleBgMusic={handleToggleBgMusic}
             customAudioMap={customAudioMap}
             onOpenAudioInspector={openAudioInspector}
+            pointerConfig={pointerConfig}
+            onTogglePointerEnabled={handleTogglePointerEnabled}
+            onOpenPointerCustomizer={() => setPointerModalOpen(true)}
           />
         )}
 
@@ -1133,6 +1152,9 @@ export default function App() {
             totalStars={totalStars}
             onEarnStar={() => setTotalStars((s) => s + 1)}
             onOpenAudioInspector={openAudioInspector}
+            pointerConfig={pointerConfig}
+            onTogglePointerEnabled={handleTogglePointerEnabled}
+            onOpenPointerCustomizer={() => setPointerModalOpen(true)}
           />
         )}
 
@@ -1156,6 +1178,9 @@ export default function App() {
             onCreateLesson={handleCreateLesson}
             onUpdateLesson={handleUpdateLesson}
             onOpenAudioInspector={openAudioInspector}
+            pointerConfig={pointerConfig}
+            onTogglePointerEnabled={handleTogglePointerEnabled}
+            onOpenPointerCustomizer={() => setPointerModalOpen(true)}
           />
         )}
       </main>
@@ -1244,6 +1269,13 @@ export default function App() {
         onUpdateVocabAudio={handleUpdateVocabAudio}
         onSaveCustomAudio={handleSaveCustomAudio}
         onClose={() => setAudioInspectorOpen(false)}
+      />
+
+      <PointerCustomizerModal
+        isOpen={pointerModalOpen}
+        config={pointerConfig}
+        onChange={setPointerConfig}
+        onClose={() => setPointerModalOpen(false)}
       />
 
       <OfflineIndicator />

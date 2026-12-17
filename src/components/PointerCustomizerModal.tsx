@@ -1,20 +1,25 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Copy,
   Eraser,
   FlipHorizontal2,
   ImagePlus,
   RotateCcw,
   Sparkles,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { PointerConfig } from '../types/reading';
 import {
+  buildPointerAiPrompt,
   DEFAULT_POINTER_CONFIG,
   POINTER_ACCENT_SWATCHES,
   POINTER_BODY_SWATCHES,
+  POINTER_PROMPT_PRESETS,
   POINTER_SHAPE_OPTIONS,
+  PointerPromptStyle,
   processImportedPointerFile,
   removeWhiteBackgroundFromDataUrl,
 } from '../utils/pointerConfig';
@@ -37,6 +42,35 @@ export const PointerCustomizerModal: React.FC<PointerCustomizerModalProps> = ({
   const [autoRemoveWhiteBg, setAutoRemoveWhiteBg] = useState(true);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState('');
+  const [showPromptPanel, setShowPromptPanel] = useState(true);
+  const [promptPresetId, setPromptPresetId] = useState(POINTER_PROMPT_PRESETS[0].id);
+  const [promptStyle, setPromptStyle] = useState<PointerPromptStyle>('cartoon_2d');
+  const [promptCustomDetail, setPromptCustomDetail] = useState('');
+  const [promptCopied, setPromptCopied] = useState(false);
+
+  const selectedPromptPreset =
+    POINTER_PROMPT_PRESETS.find((p) => p.id === promptPresetId) ||
+    POINTER_PROMPT_PRESETS[0];
+
+  const generatedPrompt = useMemo(
+    () =>
+      buildPointerAiPrompt(
+        selectedPromptPreset.subjectEn,
+        promptStyle,
+        promptCustomDetail
+      ),
+    [selectedPromptPreset.subjectEn, promptStyle, promptCustomDetail]
+  );
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedPrompt);
+      setPromptCopied(true);
+      window.setTimeout(() => setPromptCopied(false), 2000);
+    } catch {
+      // Clipboard API fallback ignored cleanly
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -335,6 +369,137 @@ export const PointerCustomizerModal: React.FC<PointerCustomizerModalProps> = ({
             {importError && (
               <p className="text-xs font-semibold text-rose-600">{importError}</p>
             )}
+
+            {/* AI Prompt Template Exporter for Creating Custom Pointers */}
+            <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPromptPanel((prev) => !prev)}
+                  className="text-xs font-bold text-stone-900 inline-flex items-center gap-1.5 hover:text-pink-700 transition-colors"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-pink-600" />
+                  <span>គំរូ Prompt នាំចេញឱ្យ AI បង្កើតរូបចង្អុលដៃ</span>
+                </button>
+                <span className="text-[11px] font-medium text-stone-500">
+                  {showPromptPanel ? 'ចម្លងរួចយកទៅឱ្យ AI គូរ' : 'ចុចបើកមើល'}
+                </span>
+              </div>
+
+              {showPromptPanel && (
+                <div className="space-y-3 pt-2 border-t border-stone-200">
+                  {/* Pointer Subject Presets */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-stone-600 block">
+                      ជ្រើសគំរូប្រធានបទចង្អុលដៃ៖
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {POINTER_PROMPT_PRESETS.map((preset) => {
+                        const active = preset.id === promptPresetId;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setPromptPresetId(preset.id)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                              active
+                                ? 'bg-pink-600 text-white border-pink-600'
+                                : 'bg-white text-stone-700 border-stone-200 hover:border-pink-400'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Style & Extra Detail */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold text-stone-600 block">
+                        រចនាប័ទ្មរូបភាព៖
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 p-1 bg-stone-200/70 rounded-lg">
+                        {(
+                          [
+                            { id: 'cartoon_2d', label: '2D ស្អាត' },
+                            { id: 'clay_3d', label: '3D រលោង' },
+                            { id: 'storybook', label: 'គំនូរកុមារ' },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setPromptStyle(st.id)}
+                            className={`min-h-[32px] py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              promptStyle === st.id
+                                ? 'bg-white text-stone-900 shadow-xs'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="pointer-prompt-custom"
+                        className="text-[11px] font-semibold text-stone-600 block"
+                      >
+                        បន្ថែមលក្ខណៈពិសេស (ស្រេចចិត្ត)៖
+                      </label>
+                      <input
+                        id="pointer-prompt-custom"
+                        type="text"
+                        value={promptCustomDetail}
+                        onChange={(e) => setPromptCustomDetail(e.target.value)}
+                        placeholder="ឧ. ពណ៌ខៀវ, មានរូបផ្កាយ..."
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs text-stone-800 focus:outline-none focus:border-pink-500"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Generated Prompt Box + Copy Button */}
+                  <div className="space-y-2">
+                    <textarea
+                      readOnly
+                      rows={4}
+                      value={generatedPrompt}
+                      className="w-full p-2.5 rounded-xl border border-stone-200 bg-white text-xs text-stone-800 leading-relaxed focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-stone-500">
+                        ពេល AI បង្កើតរួច សូមចុច «ជ្រើសរើសរូបភាពនាំចូល» ខាងលើដើម្បីប្រើប្រាស់។
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyPrompt}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                          promptCopied
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-pink-600 text-white hover:bg-pink-700'
+                        }`}
+                      >
+                        {promptCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>បានចម្លង Prompt!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>ចម្លង Prompt នេះ</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* 3. Edit Appearance (Size, Rotation, Flip, Colors, Tap Halo) */}

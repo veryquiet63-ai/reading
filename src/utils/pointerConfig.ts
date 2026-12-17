@@ -191,3 +191,74 @@ export function processImportedPointerFile(
 export function removeWhiteBackgroundFromDataUrl(dataUrl: string): Promise<string> {
   return renderImageToDataUrl(dataUrl, 160, true);
 }
+
+export type PointerPromptStyle = 'cartoon_2d' | 'clay_3d' | 'storybook';
+
+export interface PointerPromptPreset {
+  id: string;
+  label: string;
+  subjectEn: string;
+}
+
+export const POINTER_PROMPT_PRESETS: PointerPromptPreset[] = [
+  {
+    id: 'kid_hand',
+    label: 'ដៃកុមារចង្អុល',
+    subjectEn:
+      'cute cartoon child hand with index finger pointing toward the top-left corner and a cheerful pink wristband',
+  },
+  {
+    id: 'gloved_hand',
+    label: 'ដៃស្រោមស',
+    subjectEn:
+      'classic storybook white-gloved cartoon hand pointing toward the top-left corner with a bright blue cuff',
+  },
+  {
+    id: 'cat_paw',
+    label: 'ដៃឆ្មាគួរឱ្យស្រឡាញ់',
+    subjectEn:
+      'cute cartoon tabby cat paw pointing gently toward the top-left corner with soft pink toe pads',
+  },
+  {
+    id: 'magic_wand',
+    label: 'ដំបងផ្កាយវេទមន្ត',
+    subjectEn:
+      'cute golden star magic wand reading pointer angled toward the top-left corner with tiny sparkles at the tip',
+  },
+  {
+    id: 'pencil',
+    label: 'ខ្មៅដៃកុមារ',
+    subjectEn:
+      'cute friendly yellow wooden pencil reading pointer angled toward the top-left corner with a pink eraser',
+  },
+  {
+    id: 'teacher_stick',
+    label: 'ឈើចង្អុលគ្រូ',
+    subjectEn:
+      'colorful teacher reading pointer stick with a bright red rounded pointing tip angled toward the top-left corner',
+  },
+];
+
+const POINTER_STYLE_DIRECTIVES: Record<PointerPromptStyle, string> = {
+  cartoon_2d:
+    'Clean flat 2D vector sticker illustration, crisp smooth dark outlines, vibrant child-friendly colors, square 1:1 icon composition',
+  clay_3d:
+    'Cute soft 3D clay render sticker icon, smooth matte finish, gentle studio lighting, square 1:1 icon composition',
+  storybook:
+    'Charming children picture-book hand-painted illustration, clean crisp edges, warm playful colors, square 1:1 icon composition',
+};
+
+export function buildPointerAiPrompt(
+  subjectEn: string,
+  style: PointerPromptStyle,
+  customExtra?: string
+): string {
+  const cleanSubject = subjectEn.trim() || POINTER_PROMPT_PRESETS[0].subjectEn;
+  const extraPart = customExtra?.trim() ? `, ${customExtra.trim()}` : '';
+  return [
+    `Create a single ${cleanSubject}${extraPart}.`,
+    `${POINTER_STYLE_DIRECTIVES[style]}.`,
+    'Isolated centered on a pure solid white background (#FFFFFF) with generous white margin around all edges so it can be cut out cleanly as a transparent UI pointer.',
+    'Important: NO text, NO letters, NO numbers, NO drop shadow on the white background, NO frame or border.',
+  ].join(' ');
+}
